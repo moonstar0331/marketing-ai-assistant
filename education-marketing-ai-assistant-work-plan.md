@@ -119,4 +119,4 @@ T01과 T02는 함께 시작할 수 있다. T08과 T09는 공통 추출 계약을
 | T19. 나머지 채널과 문구 재사용 | 구현·개발 환경 검증 완료 | 상세페이지·교재 비교, 샘이나 공지, 뉴스레터, 광고 소재를 포함한 9종 템플릿에서 초안을 생성·수정·검토하고 내보냈다. 승인 문구를 재사용한 뒤 원본 리비전 링크를 확인했다. | 승인된 실무 예제로 채널 텍스트를 검토한다. |
 | T20. 가상 교재 데모와 로컬 모델 시연 | 구현 완료 · Docker Ollama 검증 대기 | Edge에서 가상 자료 승인부터 사실 확인과 Word 다운로드까지 확인했다. CPU의 Qwen3 0.6B와 검증용 연결로 보도자료·15자 배너·앱푸시를 생성하고 편집·검토·내보냈다. | Docker 엔진 접근 권한이 있는 환경에서 실제 Ollama와 UHD 630 PC를 재검증한다. |
 
-구현 설명과 세부 검증은 [T01~T12 AI 기술 문서](education-marketing-ai-assistant-ai-technology.md), [T01~T05 검증 기록](fixtures/validation-t01-t05.md), [T06~T12 검증 기록](fixtures/validation-t06-t12.md), [T13~T20 검증 기록](fixtures/validation-t13-t20.md)에 정리한다.
+구현 설명과 세부 검증은 [T01~T20 AI 기술 문서](education-marketing-ai-assistant-ai-technology.md), [T01~T05 검증 기록](fixtures/validation-t01-t05.md), [T06~T12 검증 기록](fixtures/validation-t06-t12.md), [T13~T20 검증 기록](fixtures/validation-t13-t20.md)에 정리한다.

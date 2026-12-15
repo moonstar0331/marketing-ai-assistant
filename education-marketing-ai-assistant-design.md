@@ -2,7 +2,7 @@
 
 조사 기준일 2026-12-15 · [제품 요구사항](education-marketing-ai-assistant-requirements.md)
 
-문서 처리, 임베딩, 키워드·의미 검색의 T01~T12 구현은 [AI 기술 문서](education-marketing-ai-assistant-ai-technology.md)에 정리한다.
+문서 처리, 근거 검색, 사실 검토와 채널별 초안 작성의 T01~T20 구현은 [AI 기술 문서](education-marketing-ai-assistant-ai-technology.md)에 정리한다.
 
 ## 1. 권장 구성
 

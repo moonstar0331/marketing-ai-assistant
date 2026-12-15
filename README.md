@@ -180,7 +180,7 @@ docker compose cp app:/tmp/pdf-alignment.png tmp/pdf-alignment.png
 
 - [제품 요구사항](education-marketing-ai-assistant-requirements.md)
 - [기술 스택 및 설계](education-marketing-ai-assistant-design.md)
-- [T01~T12에서 적용한 AI 기술](education-marketing-ai-assistant-ai-technology.md)
+- [T01~T20에서 적용한 AI 기술](education-marketing-ai-assistant-ai-technology.md)
 - [작업계획과 진행 현황](education-marketing-ai-assistant-work-plan.md)
 - [T01~T05 검증 기록](fixtures/validation-t01-t05.md)
 - [T06~T12 검증 기록](fixtures/validation-t06-t12.md)
