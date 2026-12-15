@@ -1,0 +1,58 @@
+# 문서는 저장소에 올리지 않는다 (루트의 README.md, AGENTS.md, SESSION.md는 추적)
+docs/
+
+# 지식 카드 감수 목록은 로컬에서 생성한다
+/knowledge/REVIEW.md
+
+# 모델·가상환경·로컬 작업물: 용량이 크고 재생성할 수 있어서 올리지 않는다
+.ai-poc/
+
+# 모델 가중치·체크포인트 (어느 폴더에 두든 올리지 않는다)
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.gguf
+*.onnx
+checkpoints/
+pretrained/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 가상환경 (다른 위치에 만들 경우 대비)
+venv/
+.venv/
+*-venv/
+
+# 비밀 정보: 환경변수 파일, 키, 인증서, 자격 증명
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+kubeconfig*
+*secret*
+*credentials*
+
+# 로그·임시 파일
+*.log
+*.tmp
+tmp/
+
+# 에디터·OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
