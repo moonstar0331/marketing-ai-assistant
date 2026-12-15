@@ -1,0 +1,63 @@
+name: marketing-ai-assistant
+
+services:
+  app:
+    image: ${APP_IMAGE:-marketing-ai-assistant:0.1.0}
+    build:
+      context: .
+      dockerfile: docker/app.Dockerfile
+    environment:
+      APP_ORIGIN: http://127.0.0.1:${APP_PORT:-8765}
+      APP_DATA_DIR: /data
+      APP_STATIC_DIR: /app/web
+      APP_OLLAMA_URL: http://ollama:11434
+      APP_GENERATION_MODEL: ${APP_GENERATION_MODEL:-marketing-qwen3:0.6b-q8-0}
+      APP_EMBEDDING_MODEL: ${APP_EMBEDDING_MODEL:-marketing-qwen3:embedding-0.6b-q8-0}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8765}:8000"
+    volumes:
+      - workspace:/data
+    networks:
+      - browser
+      - inference
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.cli", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:0.40.21}
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+    volumes:
+      - model-store:/root/.ollama
+      - type: bind
+        source: ${APP_MODEL_DIR:-./models}
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - inference
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+networks:
+  browser:
+  inference:
+    internal: true
+
+volumes:
+  workspace:
+    name: marketing-ai-workspace
+  model-store:
+    name: marketing-ai-ollama

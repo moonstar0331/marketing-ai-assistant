@@ -56,3 +56,10 @@ tmp/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Local build and verification output
+node_modules/
+frontend/dist/
+.npm-cache/
+fixtures/generated/
+models/.cache/

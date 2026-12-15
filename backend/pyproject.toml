@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "education-marketing-assistant"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi==0.168.1",
+    "uvicorn==0.57.0",
+    "httpx==0.29.0",
+    "pdfplumber==0.11.11",
+    "pypdfium2==5.15.2",
+    "Pillow==13.0.0",
+]
+
+[project.optional-dependencies]
+fixtures = ["python-docx>=1.2,<2", "openpyxl>=3.1,<4"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.setuptools.package-data]
+"app.db" = ["migrations/*.sql"]

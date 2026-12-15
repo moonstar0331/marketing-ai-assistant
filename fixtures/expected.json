@@ -1,0 +1,37 @@
+{
+  "campaigns": {
+    "reference": "한걸음 수학 2025년판의 봄 학기 캠페인",
+    "pilot": "한걸음 수학 2026년판의 봄 학기 캠페인",
+    "comparison_basis": "같은 과목·학년에서 교재 확인부터 보도자료, 배너, 앱푸시 검토까지 비교"
+  },
+  "facts": {
+    "title": "한걸음 수학",
+    "audience": "초등학교 4학년",
+    "curriculum": "2022 개정 교육과정",
+    "release_date": "2026-01-15",
+    "2025_count": 100,
+    "2026_editorial_count": 120,
+    "2026_sales_count": 125,
+    "conflict_expected": "2026년판 문항 수 확인 필요",
+    "source_locations": "각 DOCX의 교재 정보 제목 아래 표 > 수록 문항 행, 텍스트 PDF 1쪽"
+  },
+  "pdf_alignment": {
+    "file": "mixed-rotation-crop.pdf",
+    "page": 1,
+    "rectangle": [165, 350, 225, 375],
+    "max_error_px": 2
+  },
+  "ocr": {
+    "files": ["scan.png", "scan.jpg", "scan-only.pdf"],
+    "terms": ["한걸음", "수학", "ISBN", "978-89-0000-000-0", "120", "개", "2026-01-15"]
+  },
+  "ads": {
+    "group": "2026년판 / 2026-11-02~2026-11-03 / BANNER-A / KRW",
+    "baseline": {"impressions": 3000, "clicks": 130, "cost": 30000, "conversions": 13, "revenue": 90000, "ctr": "130/3000", "cpc": "30000/130", "conversion_rate": "13/130", "roas": "90000/30000"},
+    "after_duplicate": "same as baseline",
+    "after_update": {"impressions": 3000, "clicks": 140, "cost": 32000, "conversions": 14, "revenue": 93000},
+    "missing": "BANNER-C has missing cost, conversions, and revenue",
+    "zero_denominator": "BANNER-B has 0 impressions, clicks and cost",
+    "overlap": "Two dates overlap the period-summary worksheet"
+  }
+}
