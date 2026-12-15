@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type Campaign, type RequestApi } from './api';
 import { DocumentsPanel } from './documents';
+import { DraftsPanel } from './drafts-panel';
+import { FactsPanel } from './facts-panel';
 import { SearchPanel } from './search';
 
 const tabs = [
@@ -123,16 +125,10 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
       </nav>
       {tab === 'documents' && <DocumentsPanel campaignId={id} request={request} />}
       {tab === 'search' && <SearchPanel campaignId={id} request={request} />}
-      {tab !== 'documents' && tab !== 'search' && <p className="subtle">이 화면은 후속 단계에서 연결됩니다.</p>}
+      {tab === 'facts' && <FactsPanel campaignId={id} request={request} />}
+      {tab === 'content' && <DraftsPanel campaignId={id} request={request} />}
+      {tab === 'ads' && <p className="subtle">광고 성과는 광고 파일 분석 단계에서 연결합니다.</p>}
       {error && <p role="alert" className="error-text">{error}</p>}
     </>
   );
-}
-
-export function RecentCampaign({ request }: { request: RequestApi }) {
-  const [recent, setRecent] = useState<Campaign>();
-  useEffect(() => {
-    void request<Campaign[]>('/api/campaigns').then(items => setRecent(items.find(item => item.last_opened))).catch(() => {});
-  }, [request]);
-  return recent ? <p><a href={campaignLink(recent.id)}>최근 캠페인 이어서 열기 · {recent.title}</a></p> : null;
 }

@@ -1,0 +1,145 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { campaignApi, errorMessage, jsonRequest, type RequestApi } from './api';
+import { evidenceLink, type ContentIndex, type DraftDetail, type GenerationOptions, type GenerationRun } from './editorial-types';
+import { sourceLabel } from './source-viewer';
+
+const statuses = { preview: '입력 확인', queued: '대기 중', running: '모델 처리 중', succeeded: '생성 완료', failed: '실패', cancelled: '취소됨' };
+
+export function GenerationPanel({ campaignId, request, content, draft, beforePreview, applyDraft, refreshKey, selectedQuestion }: {
+  campaignId: string; request: RequestApi; content: ContentIndex; draft?: DraftDetail; beforePreview?: () => Promise<number>;
+  applyDraft?: (requestId: string) => Promise<DraftDetail>; refreshKey?: string; selectedQuestion?: string;
+}) {
+  const [options, setOptions] = useState<GenerationOptions>();
+  const [runs, setRuns] = useState<GenerationRun[]>([]);
+  const [chosen, setChosen] = useState<string>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [question, setQuestion] = useState('');
+  const path = `${campaignApi(campaignId)}/generation`;
+  const draftId = draft?.id ?? null;
+  const run = runs.find(item => item.id === chosen) ?? runs[0];
+  const pending = runs.some(item => item.status === 'queued' || item.status === 'running');
+  const from = new URLSearchParams(window.location.search).get('from') ?? '';
+
+  useEffect(() => { if (selectedQuestion) setQuestion(selectedQuestion); }, [selectedQuestion]);
+
+  useEffect(() => {
+    void request<GenerationOptions>(`${path}/options`).then(setOptions).catch(error => setError(errorMessage(error)));
+  }, [path, request, refreshKey]);
+
+  useEffect(() => {
+    let alive = true;
+    const query = new URLSearchParams(draftId ? { draft_id: draftId } : { questions_only: 'true' });
+    const read = () => void request<GenerationRun[]>(`${path}?${query}`)
+      .then(items => { if (alive) setRuns(items); })
+      .catch(error => { if (alive) setError(errorMessage(error)); });
+    read();
+    const timer = pending ? window.setInterval(read, 1100) : undefined;
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [path, request, draftId, pending]);
+
+  function remember(value: GenerationRun) {
+    setRuns(items => [value, ...items.filter(item => item.id !== value.id)]);
+    setChosen(value.id);
+  }
+
+  async function preview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setError('');
+    setBusy(true);
+    try {
+      if (beforePreview) await beforePreview();
+      remember(await request<GenerationRun>(path, jsonRequest('POST', {
+        purpose: draft ? 'draft' : 'question', provider: data.get('provider'), draft_id: draftId,
+        question: data.get('question') ?? '', candidate_ids: data.getAll('facts'),
+        source_ids: data.getAll('sources').map(Number), related_revision_id: Number(data.get('related')) || null,
+      })));
+    } catch (error) { setError(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function transition(action: 'start' | 'cancel') {
+    if (!run) return;
+    setError('');
+    setBusy(true);
+    try { remember(await request<GenerationRun>(`${path}/${run.id}/${action}`, { method: 'POST' })); }
+    catch (error) { setError(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function apply() {
+    if (!draft || !run || !applyDraft) return;
+    setError('');
+    setBusy(true);
+    try {
+      const result = await applyDraft(run.id);
+      remember({ ...run, applied_revision_id: result.current_revision_id });
+    } catch (error) { setError(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+
+  const facts = options?.facts.filter(fact => fact.confirmed) ?? [];
+  return <section className="spaced-section" aria-labelledby={draft ? 'generation-title' : 'follow-up-title'}>
+    <h2 id={draft ? 'generation-title' : 'follow-up-title'}>{draft ? 'AI 초안 제안' : '자료로 후속 질문'}</h2>
+    <form className="form-stack" onSubmit={preview}>
+      <label>실행 방식<select name="provider" defaultValue={content.is_demo ? 'demo' : 'local'}>
+        {content.is_demo && <option value="demo">가상 교재 데모</option>}<option value="local">PC 로컬 모델</option>
+      </select></label>
+      <label>{draft ? '작성 방향' : '질문'}<textarea required={!draft} name="question" rows={2} maxLength={500}
+        value={question} onChange={event => setQuestion(event.target.value)} /></label>
+      <label>참고 산출물<select name="related" defaultValue={from}>
+        <option value="">선택 안 함</option>
+        {content.drafts.filter(item => item.id !== draftId).map(item => <option key={item.id} value={item.current_revision_id}>
+          {content.templates[item.channel].name} · {item.fields.title || item.fields.copy || item.fields.body || '작성 중'}
+        </option>)}
+      </select></label>
+      <fieldset className="selection-list"><legend>사용할 확인 사실</legend>
+        {facts.length ? facts.map(item => <label className="check" key={item.confirmed!.id}>
+          <input type="checkbox" name="facts" value={item.confirmed!.id} defaultChecked />{item.label} · {item.confirmed!.value}{item.confirmed!.unit}
+        </label>) : <p className="subtle">사실표에서 확인한 항목이 여기에 표시됩니다.</p>}
+      </fieldset>
+      <details><summary>추가 원문 발췌 선택</summary><fieldset className="selection-list">
+        {options?.sources.map(item => <label key={item.revision_id} className="check">
+          <input type="checkbox" name="sources" value={item.revision_id} />{item.filename} · {sourceLabel(item.locator)} · {item.text.slice(0, 110)}
+        </label>)}
+        {options?.sources.length === 0 && <p>교재 자료에서 검색 승인한 원문이 표시됩니다.</p>}
+      </fieldset></details>
+      <button disabled={busy || pending || !options}>모델 입력 미리보기</button>
+    </form>
+    {error && <p className="error-text" role="alert">{error}</p>}
+    {runs.length > 1 && <label className="spaced">요청 기록<select value={run?.id ?? ''} onChange={event => setChosen(event.target.value)}>
+      {runs.map(item => <option key={item.id} value={item.id}>{statuses[item.status]} · {item.model} · {item.applied_revision_id ? '적용됨' : item.context.question || '초안'}</option>)}
+    </select></label>}
+    {run && <div className="generation-result">
+      <h3>{statuses[run.status]}</h3>
+      <p className="subtle">{run.model}{run.elapsed_ms !== null ? ` · ${(run.elapsed_ms / 1000).toFixed(1)}초` : ''}
+        {run.usage && ` · 입력 ${run.usage.input_tokens ?? '–'} / 출력 ${run.usage.output_tokens ?? '–'} 토큰`}</p>
+      <details open={run.status === 'preview' ? true : undefined}><summary>선택된 모델 입력</summary>
+        {run.context.question && <p>{run.context.question}</p>}
+        {run.context.facts.map(item => <p key={item.id}>{item.label} · {item.value}{item.unit}</p>)}
+        {run.context.sources.map(item => <div key={item.revision_id}>
+          <a href={evidenceLink(item)}>{item.filename} · {sourceLabel(item.locator)}</a><p className="preserve">{item.text}</p>
+        </div>)}
+        {run.context.related && <p className="preserve">참고 {run.context.related.channel} · {run.context.related.text}</p>}
+      </details>
+      {run.error && <p className="error-text" role="alert">{run.error}</p>}
+      <div className="actions">
+        {run.status === 'preview' && <button disabled={busy} onClick={() => void transition('start')}>이 입력으로 실행</button>}
+        {['preview', 'queued', 'running'].includes(run.status) && <button disabled={busy} onClick={() => void transition('cancel')}>요청 취소</button>}
+      </div>
+      {run.result?.answer && <p className="preserve">{run.result.answer}</p>}
+      {run.result?.fields && draft && <div className="work-grid">
+        <div><h4>현재 저장본</h4>{Object.entries(run.result.fields).map(([key]) => <p key={key} className="preserve">{content.templates[draft.channel].fields[key]} · {draft.revision.fields[key] || '비어 있음'}</p>)}</div>
+        <div><h4>AI 제안</h4>{Object.entries(run.result.fields).map(([key, value]) => <p key={key} className="preserve">{content.templates[draft.channel].fields[key]} · {value}</p>)}</div>
+      </div>}
+      {run.result?.citations.map(id => {
+        const source = run.context.sources.find(item => item.revision_id === id);
+        return source ? <p key={id}><a href={evidenceLink(source)}>{source.filename} · {sourceLabel(source.locator)}</a></p> : null;
+      })}
+      {run.result?.questions.map((question, index) => <p key={index}>확인 질문 · {question}</p>)}
+      {run.result?.fields && !run.applied_revision_id && <button disabled={busy || draft?.current_revision_id !== run.base_revision_id} onClick={() => void apply()}>제안을 편집본에 적용</button>}
+      {run.applied_revision_id && <p role="status">편집본에 적용했습니다.</p>}
+    </div>}
+  </section>;
+}

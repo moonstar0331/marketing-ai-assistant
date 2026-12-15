@@ -1,0 +1,101 @@
+import re
+import unicodedata
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+TEMPLATE_VERSION = 1
+DEFAULT_BLOCKED = ["무조건 합격", "100% 보장"]
+
+
+@dataclass(frozen=True)
+class Channel:
+    name: str
+    fields: dict[str, str]
+    limits: dict[str, int]
+    optional: tuple[str, ...] = ()
+
+
+CHANNELS = {
+    "press": Channel("보도자료", {"title": "제목", "lead": "리드", "body": "본문"}, {}),
+    "banner15": Channel("배너 15자", {"copy": "배너 문구"}, {"copy": 15}),
+    "banner21": Channel("배너 21자", {"copy": "배너 문구"}, {"copy": 21}),
+    "push": Channel("앱푸시", {"body": "알림 문구", "link": "링크"}, {"body": 50}, ("link",)),
+    "detail": Channel("상세페이지", {"title": "제목", "audience": "독자", "timing": "학습 시점", "body": "차별점", "link": "링크"}, {}, ("link",)),
+    "comparison": Channel("교재 비교 기획", {"title": "제목", "audience": "독자", "body": "차별점", "plan": "병행학습 흐름"}, {}),
+    "teacher_notice": Channel("샘이나 공지", {"title": "제목", "audience": "대상", "body": "본문", "link": "링크"}, {}, ("link",)),
+    "newsletter": Channel("뉴스레터", {"title": "제목", "audience": "대상", "body": "본문", "link": "링크"}, {}, ("link",)),
+    "ad": Channel("광고 소재", {"title": "제목", "audience": "대상", "body": "소재 문구", "variant": "대체 문구", "link": "링크"}, {}, ("link",)),
+}
+
+# Attach units to numbers before checking them. A confirmed count cannot justify a percentage or price.
+NUMBERS = re.compile(r"(?<![\d,.])(\d+(?:,\d{3})*(?:\.\d+)?)\s*(문항|문제|개월|개|회|권|쪽|페이지|학년|년|월|일|원|명|시간|분|주|%|퍼센트)?")
+DATES = re.compile(r"(?<!\d)(\d{4})\s*(?:년\s*|[-./])(\d{1,2})\s*(?:월\s*|[-./])(\d{1,2})\s*일?(?!\d)")
+UNIT_ALIASES = {"문제": "문항", "페이지": "쪽", "퍼센트": "%"}
+CURRICULUM = re.compile(r"\b\d{4}\s*(?:년\s*)?개정\s*교육\s*과정")
+
+
+def numeric_claims(text: str, *, items: bool = False) -> set[tuple[str, str]]:
+    text = unicodedata.normalize("NFKC", text)
+    claims = {(f"{year}-{int(month):02}-{int(day):02}", "") for year, month, day in DATES.findall(text)}
+    text = DATES.sub(" ", text)
+    for match in NUMBERS.finditer(text):
+        number, unit = match.groups()
+        unit = UNIT_ALIASES.get(unit, unit) or ""
+        if (items and unit in {"", "개"}) or (unit == "개" and re.search(r"(?:문항|문제)[^.!?\n]{0,20}$", text[:match.start()])):
+            unit = "문항"
+        claims.add((number.replace(",", ""), unit))
+    return claims
+
+
+def allowed_numbers(facts: list[dict]) -> set[tuple[str, str]]:
+    return set().union(*(numeric_claims(fact["value"] + fact.get("unit", ""), items=fact["field"] == "items") for fact in facts))
+
+
+def format_number(number: str, unit: str) -> str:
+    return f"{number}{unit}"
+
+
+def validate_fields(channel: str, fields: dict[str, str], rules: dict, facts: list[dict], citations: list[int]) -> dict:
+    template = CHANNELS[channel]
+    errors, warnings, counts = [], [], {}
+    allowed = allowed_numbers(facts)
+    for key, label in template.fields.items():
+        text = fields.get(key, "")
+        if not text.strip() and key not in template.optional:
+            errors.append(f"{label}을(를) 입력해 주세요.")
+        if key == "link":
+            if text and not valid_link(text):
+                errors.append("링크에 http 또는 https 웹 주소를 입력해 주세요.")
+            continue
+        size = len(unicodedata.normalize("NFC", text))
+        limit = rules["limits"].get(key)
+        counts[key] = {"length": size, "limit": limit}
+        if limit and size > limit:
+            errors.append(f"{label} {size}자가 제한 {limit}자를 넘었습니다.")
+        for word in rules["blocked"]:
+            if word.casefold() in text.casefold():
+                errors.append(f"{label}에 금칙어가 있습니다 — {word}")
+        difference = numeric_claims(text) - allowed
+        if difference:
+            numbers = ", ".join(format_number(*value) for value in sorted(difference))
+            errors.append(f"{label}에서 확인된 사실에 없는 수치를 찾았습니다 — {numbers}")
+    combined = "\n".join(text for key, text in fields.items() if key != "link")
+    titles = {fact["value"] for fact in facts if fact["field"] == "book_title"}
+    if titles and not any(title in combined for title in titles):
+        warnings.append("사실표의 교재명 표기가 문구에 들어가는지 확인해 주세요.")
+    curriculum_values = {re.sub(r"\s+", "", fact["value"]) for fact in facts if fact["field"] == "curriculum"}
+    if any(re.sub(r"\s+", "", match) not in curriculum_values for match in CURRICULUM.findall(combined)):
+        errors.append("교육과정 표기를 사실표의 확인값과 맞춰 주세요.")
+    if not citations:
+        errors.append("원문 근거를 선택해 주세요.")
+    return {"errors": list(dict.fromkeys(errors)), "warnings": warnings, "counts": counts}
+
+
+def valid_link(url: str) -> bool:
+    if any(char.isspace() for char in url):
+        return False
+    try:
+        parsed = urlsplit(url)
+        return parsed.scheme in {"http", "https"} and bool(parsed.hostname) and parsed.username is None
+    except ValueError:
+        return False

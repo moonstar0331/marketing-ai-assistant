@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from app.api.sessions import Sessions
 from app.config import Settings
-from app.db.database import connection
+from app.db.database import SCHEMA_VERSION, connection
 from app.db.workspace import Workspace
 from app.ingestion.text import read_docx
 from app.ingestion.worker import extract
@@ -205,4 +205,4 @@ class CampaignEvidenceTests(unittest.TestCase):
         self.assertEqual(workspace.progress(initial_job)["status"], "queued")
         self.assertEqual(workspace.original_path(sha).read_bytes(), b"old original")
         with connection(workspace.database) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)

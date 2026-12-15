@@ -8,12 +8,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.api.campaigns import build_router
+from app.api.editorial import editorial_router
 from app.api.sessions import COOKIE_NAME, SESSION_SECONDS, Sessions, csrf_token
 from app.config import Settings
 from app.db.catalog import Catalog
 from app.db.documents import Conflict, Documents
 from app.db.workspace import Workspace
 from app.ingestion.formats import MAX_REQUEST_BYTES
+from app.services.drafts import Drafts
+from app.services.facts import Facts
+from app.services.generation import Generation
 from app.services.ingestion import Ingestion
 from app.services.ollama import Ollama
 from app.services.search import Search
@@ -23,7 +27,7 @@ class BrowserTicket(BaseModel):
     ticket: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
 
 
-def create_app(settings: Settings, *, embedding_provider=None, extractor=None) -> FastAPI:
+def create_app(settings: Settings, *, embedding_provider=None, extractor=None, generator=None) -> FastAPI:
     workspace = Workspace(settings.data_dir)
     sessions = Sessions(workspace.database)
     ollama = Ollama(settings)
@@ -31,13 +35,17 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None) -
     documents = Documents(workspace)
     ingestion = Ingestion(documents, extractor) if extractor is not None else Ingestion(documents)
     search = Search(workspace.database, settings.embedding_model, embedding_provider or ollama.embed)
+    facts = Facts(workspace.database)
+    drafts = Drafts(workspace.database, facts)
+    generation = Generation(workspace.database, facts, drafts, settings.generation_model, generator or ollama.generate)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         workspace.initialize()
         documents.clean_staging_files()
         workspace.recover_interrupted_jobs()
-        workers = [asyncio.create_task(ingestion.run()), asyncio.create_task(search.run())]
+        generation.recover()
+        workers = [asyncio.create_task(task) for task in (ingestion.run(), search.run(), generation.run())]
         try:
             yield
         finally:
@@ -124,6 +132,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None) -
         }
 
     app.include_router(build_router(catalog, documents, search, writable_session))
+    app.include_router(editorial_router(catalog, documents, facts, drafts, generation, writable_session))
     app.mount("/assets", StaticFiles(directory=settings.static_dir / "assets", check_dir=False), name="assets")
 
     @app.get("/", include_in_schema=False)

@@ -2,7 +2,7 @@
 
 Windows 개인 PC에서 브라우저로 여는 로컬 웹앱입니다. 교육 도서 마케팅 담당자가 교재 자료를 검토하고, 원문에 근거한 홍보 문구를 작성하고, 광고 성과를 다음 작업에 연결하는 것이 목표입니다.
 
-현재 작업본에서는 교재·판본·캠페인 관리, 자료 일괄 등록, 원문 위치 확인과 OCR 보정, 승인한 자료의 키워드·의미 검색을 제공합니다. 사실표 검토, 채널 콘텐츠 제작과 광고 분석은 [작업계획의 T13 이후](education-marketing-ai-assistant-work-plan.md#c-사실-확인과-콘텐츠-제작)에서 진행합니다. 마케팅 업무 관점의 설명은 [교재 마케팅 작업실 소개](marketing-ai-assistant-introduction.md)에서 볼 수 있습니다.
+현재 교재·판본·캠페인 관리, 자료 일괄 등록, OCR 보정과 근거 검색, 사실표 검토, 로컬 AI 초안 작성과 채널별 검수·내보내기를 사용할 수 있습니다. 개인 홈에서 출시·마감·검토 일정과 다음 업무를 확인합니다. 앞으로 진행할 광고 성과 분석은 [작업계획](education-marketing-ai-assistant-work-plan.md)에, 마케팅 업무 관점의 설명은 [교재 마케팅 작업실 소개](marketing-ai-assistant-introduction.md)에 정리했습니다.
 
 ## 제품의 전체 업무 흐름
 
@@ -10,7 +10,14 @@ Windows 개인 PC에서 브라우저로 여는 로컬 웹앱입니다. 교육 �
 2. 앱이 교재명, 대상 학년, 교육과정, 문항 수를 추출합니다. 담당자가 원문을 보며 사실을 확인합니다.
 3. 확인한 사실로 보도자료 초안을 쓰고 배너·앱푸시 등 다음 채널 문구로 이어갑니다.
 4. 길이와 사실 근거를 검수해 내보내고 실제 게시 결과를 기록합니다.
-5. 광고 CSV·XLSX를 가져와 성과를 비교하고 개선할 소재를 선택합니다.
+5. 광고 CSV·XLSX를 가져와 성과를 비교하고 개선할 소재를 선택합니다. 이 단계는 T21~T23에서 구현할 예정입니다.
+
+### 가상 교재로 따라 하기
+
+1. **개인 홈**에서 **가상 교재 데모 열기**를 누른 뒤 준비된 두 자료를 **검색 승인**합니다.
+2. **사실표**에서 `수록 문항 수`의 두 원문을 열고 가상의 편집부 자료에 따라 `120문항`을 선택합니다. 확인자와 선택 사유를 기록합니다.
+3. **산출물**에서 보도자료를 만든 뒤 **AI 초안 제안**의 입력 미리보기를 확인하고, **이 입력으로 실행**을 누릅니다. 데모는 설치된 생성 모델 없이 체험할 수 있습니다. Ollama 모델을 등록한 뒤에는 같은 화면에서 **PC 로컬 모델**을 선택할 수 있습니다.
+4. 제안과 현재 편집본을 비교하고 적용합니다. 편집·검수 후 **검토 완료**를 저장하고 Word 파일을 다운로드합니다. 개인 홈의 다음 업무에서 15자 배너나 앱푸시를 이어서 작성할 수 있습니다.
 
 ## 실행 구성
 
@@ -173,6 +180,8 @@ docker compose cp app:/tmp/pdf-alignment.png tmp/pdf-alignment.png
 
 - [제품 요구사항](education-marketing-ai-assistant-requirements.md)
 - [기술 스택 및 설계](education-marketing-ai-assistant-design.md)
+- [T01~T12에서 적용한 AI 기술](education-marketing-ai-assistant-ai-technology.md)
 - [작업계획과 진행 현황](education-marketing-ai-assistant-work-plan.md)
 - [T01~T05 검증 기록](fixtures/validation-t01-t05.md)
 - [T06~T12 검증 기록](fixtures/validation-t06-t12.md)
+- [T13~T20 검증 기록](fixtures/validation-t13-t20.md)

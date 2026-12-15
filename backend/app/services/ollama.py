@@ -34,6 +34,19 @@ class Ollama:
             raise ValueError("Invalid embedding response")
         return vectors
 
+    async def generate(self, messages: list[dict], schema: dict) -> tuple[dict, dict]:
+        async with httpx.AsyncClient(base_url=self.settings.ollama_url, timeout=240, trust_env=False) as client:
+            response = await client.post("/api/chat", json={
+                "model": self.settings.generation_model, "messages": messages, "format": schema,
+                "stream": False, "think": False, "options": {"num_ctx": 4096, "num_predict": 1000, "temperature": 0},
+            })
+            response.raise_for_status()
+            reply = response.json()
+        if reply.get("done_reason") == "length" or reply.get("message", {}).get("tool_calls"):
+            raise ValueError("Incomplete structured response")
+        result = json.loads(reply["message"]["content"])
+        return result, {"input_tokens": reply.get("prompt_eval_count"), "output_tokens": reply.get("eval_count")}
+
     async def probe(self, context: int) -> dict:
         readiness = await self.status()
         if readiness["state"] != "ready":

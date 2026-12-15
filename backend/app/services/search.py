@@ -40,7 +40,7 @@ def _fts_query(text: str) -> str:
     return " OR ".join(phrase(word) for word in dict.fromkeys([text, *words]))
 
 
-def _hit(row) -> dict:
+def evidence_hit(row) -> dict:
     value = {key: row[key] for key in (
         "revision_id", "text", "revision", "block_id", "unit_key", "version_id", "version", "filename",
         "campaign_id", "document_title", "campaign_title", "edition", "book_title",
@@ -200,7 +200,7 @@ class Search:
                 revision_id = row["revision_id"]
                 scores[revision_id] = scores.get(revision_id, 0.0) + 1 / (60 + rank)
                 if revision_id not in results:
-                    results[revision_id] = {**_hit(row), "matched_by": []}
+                    results[revision_id] = {**evidence_hit(row), "matched_by": []}
                 results[revision_id]["matched_by"].append(label)
         ranked = sorted(results, key=lambda key: -scores[key])[:15]
         return {"mode": mode, "hits": [results[key] for key in ranked]}

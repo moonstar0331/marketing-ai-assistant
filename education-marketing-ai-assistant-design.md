@@ -2,6 +2,8 @@
 
 조사 기준일 2026-12-15 · [제품 요구사항](education-marketing-ai-assistant-requirements.md)
 
+문서 처리, 임베딩, 키워드·의미 검색의 T01~T12 구현은 [AI 기술 문서](education-marketing-ai-assistant-ai-technology.md)에 정리한다.
+
 ## 1. 권장 구성
 
 **Python FastAPI 백엔드와 React 프런트엔드를 분리해 개발하고, 웹앱과 Ollama를 Docker Compose로 배포한다.** Windows 실행 스크립트가 `app`과 `ollama` 두 컨테이너를 시작하고 기본 브라우저를 띄운다. `app`의 FastAPI가 빌드된 React 화면과 API를 같은 로컬 주소에서 제공한다. 문서 처리, 검색, 생성은 개인 PC에서 이루어지고 자료·편집본은 Docker 볼륨에 저장된다. [FastAPI 정적 파일](https://fastapi.tiangolo.com/tutorial/static-files/) · [Ollama Docker 설치](https://docs.ollama.com/docker) · [Docker Desktop Windows 설치](https://docs.docker.com/desktop/setup/install/windows-install/)

@@ -1,0 +1,222 @@
+import io
+import json
+from pathlib import Path
+from sqlite3 import Connection
+from uuid import uuid4
+
+from docx import Document
+from docx.oxml.ns import qn
+from docx.shared import Mm, Pt
+
+from app.db.catalog import now
+from app.db.database import connection, transaction
+from app.db.documents import Conflict
+from app.services.channels import CHANNELS, DEFAULT_BLOCKED, TEMPLATE_VERSION, validate_fields
+from app.services.facts import Facts, active_evidence
+
+
+def _loads_revision(row) -> dict:
+    result = dict(row)
+    for key in ("fields", "rules", "citations"):
+        result[key] = json.loads(result[key])
+    return result
+
+
+class Drafts:
+    def __init__(self, database: Path, facts: Facts):
+        self.database = database
+        self.facts = facts
+
+    @staticmethod
+    def get_row(db: Connection, campaign_id: str, draft_id: str):
+        row = db.execute("SELECT * FROM drafts WHERE id = ? AND campaign_id = ?", (draft_id, campaign_id)).fetchone()
+        if row is None:
+            raise KeyError(draft_id)
+        return row
+
+    @staticmethod
+    def revision(db: Connection, draft_id: str, revision_id: int) -> dict:
+        row = db.execute("SELECT * FROM draft_revisions WHERE id = ? AND draft_id = ?", (revision_id, draft_id)).fetchone()
+        if row is None:
+            raise KeyError(revision_id)
+        return _loads_revision(row)
+
+    def append(self, db: Connection, draft, fields, rules, citations, reason, reused_from=None) -> int:
+        earlier = db.execute("SELECT coalesce(max(version), 0) FROM draft_revisions WHERE draft_id = ?", (draft["id"],)).fetchone()[0]
+        revision_id = db.execute(
+            """INSERT INTO draft_revisions (draft_id, version, template_version, fields, rules, citations, reused_from, reason, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+            (draft["id"], earlier + 1, TEMPLATE_VERSION, json.dumps(fields, ensure_ascii=False), json.dumps(rules, ensure_ascii=False),
+             json.dumps(list(dict.fromkeys(citations))), reused_from, reason, now()),
+        ).fetchone()[0]
+        db.execute("UPDATE drafts SET current_revision_id = ?, state = 'writing', exported_at = NULL WHERE id = ?", (revision_id, draft["id"]))
+        return revision_id
+
+    def create(self, campaign_id: str, channel: str) -> dict:
+        template = CHANNELS.get(channel)
+        if template is None:
+            raise KeyError(channel)
+        draft_id = str(uuid4())
+        with transaction(self.database) as db:
+            if not db.execute("SELECT 1 FROM campaigns WHERE id = ?", (campaign_id,)).fetchone():
+                raise KeyError(campaign_id)
+            db.execute("INSERT INTO drafts (id, campaign_id, channel, created_at) VALUES (?, ?, ?, ?)", (draft_id, campaign_id, channel, now()))
+            self.append(db, self.get_row(db, campaign_id, draft_id), dict.fromkeys(template.fields, ""),
+                        {"limits": template.limits, "blocked": DEFAULT_BLOCKED}, [], "새 산출물")
+        return self.detail(campaign_id, draft_id)
+
+    def list(self, campaign_id: str) -> list[dict]:
+        with connection(self.database) as db:
+            rows = db.execute(
+                """SELECT d.*, r.fields, r.created_at AS updated_at FROM drafts d JOIN draft_revisions r ON d.current_revision_id = r.id
+                   WHERE d.campaign_id = ? ORDER BY r.id DESC""", (campaign_id,),
+            ).fetchall()
+        return [{**dict(item), "fields": json.loads(item["fields"])} for item in rows]
+
+    def publications(self, campaign_id: str) -> list[dict]:
+        with connection(self.database) as db:
+            return [dict(row) for row in db.execute(
+                """SELECT p.* FROM publication_records p JOIN drafts d ON d.id = p.draft_id
+                   WHERE d.campaign_id = ? ORDER BY p.id DESC""", (campaign_id,),
+            )]
+
+    @staticmethod
+    def require_current(draft, expected: int) -> None:
+        if draft["current_revision_id"] != expected:
+            raise Conflict("다른 화면에서 먼저 편집했습니다. 작성 중인 내용을 복사한 뒤 최신 버전을 열어 주세요.")
+
+    def _check(self, db: Connection, draft, revision: dict) -> dict:
+        eligible = {source["revision_id"] for source in active_evidence(db, draft["campaign_id"])}
+        facts = [dict(item["confirmed"], field=item["field"]) for item in self.facts.table(draft["campaign_id"], db)
+                 if item["confirmed"] and item["confirmed"]["source"]["revision_id"] in revision["citations"]]
+        result = validate_fields(draft["channel"], revision["fields"], revision["rules"], facts, revision["citations"])
+        if set(revision["citations"]) - eligible:
+            result["errors"].append("보정되거나 검색 범위에서 제외된 근거가 있습니다. 최신 근거를 선택해 주세요.")
+        return result
+
+    def detail(self, campaign_id: str, draft_id: str) -> dict:
+        with connection(self.database) as db:
+            draft = self.get_row(db, campaign_id, draft_id)
+            revision = self.revision(db, draft_id, draft["current_revision_id"])
+            history = [dict(row) for row in db.execute(
+                "SELECT id, version, reason, created_at FROM draft_revisions WHERE draft_id = ? ORDER BY version DESC", (draft_id,),
+            )]
+            publications = [dict(row) for row in db.execute(
+                "SELECT * FROM publication_records WHERE draft_id = ? ORDER BY id DESC", (draft_id,),
+            )]
+            origin = db.execute(
+                """SELECT d.id AS draft_id, d.campaign_id, c.title, r.id AS revision_id, r.version FROM draft_revisions r
+                   JOIN drafts d ON d.id = r.draft_id JOIN campaigns c ON c.id = d.campaign_id WHERE r.id = ?""",
+                (revision["reused_from"],),
+            ).fetchone()
+            return {**dict(draft), "revision": revision, "history": history, "publications": publications,
+                    "validation": self._check(db, draft, revision), "reuse_origin": dict(origin) if origin else None}
+
+    def save(self, campaign_id, draft_id, expected, fields, rules, citations, reason):
+        with transaction(self.database) as db:
+            draft = self.get_row(db, campaign_id, draft_id)
+            self.require_current(draft, expected)
+            template = CHANNELS[draft["channel"]]
+            if set(fields) != set(template.fields) or set(rules["limits"]) != set(template.limits):
+                raise Conflict("채널의 입력 항목을 확인해 주세요.")
+            current = self.revision(db, draft_id, expected)
+            eligible = {source["revision_id"] for source in active_evidence(db, campaign_id)}
+            if set(citations) - eligible - set(current["citations"]):
+                raise Conflict("이 캠페인의 활성 승인 자료에서 근거를 선택해 주세요.")
+            if (fields, rules, citations) != (current["fields"], current["rules"], current["citations"]):
+                self.append(db, draft, fields, rules, citations, reason, current["reused_from"])
+        return self.detail(campaign_id, draft_id)
+
+    def restore(self, campaign_id, draft_id, expected, revision_id):
+        with transaction(self.database) as db:
+            draft = self.get_row(db, campaign_id, draft_id)
+            self.require_current(draft, expected)
+            selected = self.revision(db, draft_id, revision_id)
+            self.append(db, draft, selected["fields"], selected["rules"], selected["citations"],
+                        f"{selected['version']}차 편집본 복원", selected["reused_from"])
+        return self.detail(campaign_id, draft_id)
+
+    def review(self, campaign_id, draft_id, expected, state, note, review_on):
+        with transaction(self.database) as db:
+            draft = self.get_row(db, campaign_id, draft_id)
+            self.require_current(draft, expected)
+            if state == "reviewed" and self._check(db, draft, self.revision(db, draft_id, expected))["errors"]:
+                raise Conflict("검수 항목을 모두 해결한 뒤 검토 완료로 표시해 주세요.")
+            db.execute("UPDATE drafts SET state = ?, review_note = ?, review_on = ? WHERE id = ?", (state, note, review_on, draft_id))
+        return self.detail(campaign_id, draft_id)
+
+    def reusable(self, campaign_id: str, db: Connection | None = None) -> list[dict]:
+        if db is None:
+            with connection(self.database) as reader:
+                return self.reusable(campaign_id, reader)
+        rows = db.execute(
+            """SELECT r.id, r.fields, d.channel, d.campaign_id, c.title, d.id AS draft_id
+               FROM drafts d JOIN campaigns c ON c.id = d.campaign_id JOIN draft_revisions r ON r.id = d.current_revision_id
+               WHERE d.state IN ('reviewed', 'exported')
+               AND c.edition_id = (SELECT edition_id FROM campaigns WHERE id = ?) ORDER BY r.id DESC""", (campaign_id,),
+        )
+        return [{**dict(row), "fields": {key: text for key, text in json.loads(row["fields"]).items() if text and key != "link"}}
+                for row in rows]
+
+    def reuse(self, campaign_id, draft_id, expected, source_id, source_field, target_field):
+        with transaction(self.database) as db:
+            draft = self.get_row(db, campaign_id, draft_id)
+            self.require_current(draft, expected)
+            current = self.revision(db, draft_id, expected)
+            source = next((value for value in self.reusable(campaign_id, db) if value["id"] == source_id), None)
+            if not source or source["draft_id"] == draft_id or source_field not in source["fields"] or target_field not in current["fields"] or target_field == "link":
+                raise Conflict("재사용할 승인 문구와 적용 위치를 확인해 주세요.")
+            origin = self.get_row(db, source["campaign_id"], source["draft_id"])
+            if self._check(db, origin, self.revision(db, source["draft_id"], source_id))["errors"]:
+                raise Conflict("원본 산출물의 근거가 변경되었습니다. 원본을 다시 검토해 주세요.")
+            current["fields"][target_field] = source["fields"][source_field]
+            self.append(db, draft, current["fields"], current["rules"], current["citations"], f"{source['title']} 문구 재사용", source_id)
+        return self.detail(campaign_id, draft_id)
+
+    def publication(self, campaign_id, draft_id, expected, outcome, url, occurred_at, note):
+        with transaction(self.database) as db:
+            draft = self.get_row(db, campaign_id, draft_id)
+            self.require_current(draft, expected)
+            db.execute(
+                "INSERT INTO publication_records (draft_id, revision_id, outcome, publication_url, occurred_at, note) VALUES (?, ?, ?, ?, ?, ?)",
+                (draft_id, expected, outcome, url, occurred_at, note),
+            )
+
+    def export(self, campaign_id: str, draft_id: str, expected: int, kind: str):
+        with transaction(self.database) as db:
+            draft = self.get_row(db, campaign_id, draft_id)
+            self.require_current(draft, expected)
+            revision = self.revision(db, draft_id, expected)
+            if draft["state"] not in {"reviewed", "exported"} or self._check(db, draft, revision)["errors"]:
+                raise Conflict("현재 편집본을 검토 완료로 표시한 뒤 내보내 주세요.")
+            if kind == "docx" and draft["channel"] != "press":
+                raise Conflict("Word 내보내기는 보도자료에서 사용할 수 있습니다.")
+            sections = [(label, revision["fields"][key]) for key, label in CHANNELS[draft["channel"]].fields.items() if revision["fields"][key]]
+            document = _render_export(sections, kind)
+            db.execute("UPDATE drafts SET state = 'exported', exported_at = ? WHERE id = ?", (now(), draft_id))
+        return document
+
+
+def _render_export(sections: list[tuple[str, str]], kind: str) -> bytes:
+    if kind != "docx":
+        if kind == "md":
+            return "\n\n".join(f"## {label}\n\n{text}" for label, text in sections).encode()
+        return "\n\n".join(text for _, text in sections).encode()
+    document = Document()
+    section = document.sections[0]
+    section.page_width, section.page_height = Mm(210), Mm(297)
+    section.top_margin = section.bottom_margin = section.left_margin = section.right_margin = Mm(25)
+    style = document.styles["Normal"]
+    style.font.name = "맑은 고딕"
+    style.font.size = Pt(11)
+    style.element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), "맑은 고딕")
+    for label, text in sections:
+        if label == "제목":
+            document.add_heading(text, 0)
+        else:
+            document.add_heading(label, level=1)
+            for paragraph in text.splitlines():
+                document.add_paragraph(paragraph)
+    dest = io.BytesIO()
+    document.save(dest)
+    return dest.getvalue()

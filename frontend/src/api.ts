@@ -30,7 +30,9 @@ export function localApi(csrfToken: string): RequestApi {
           : '요청을 처리하지 못했습니다. 입력과 실행 상태를 확인해 주세요.';
       throw new Error(message);
     }
-    return response.status === 204 ? undefined as T : await response.json() as T;
+    if (response.status === 204) return undefined as T;
+    if (response.headers.has('Content-Disposition')) return await response.blob() as T;
+    return await response.json() as T;
   };
 }
 

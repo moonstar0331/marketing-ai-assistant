@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { localApi } from './api';
-import { CampaignDetail, Campaigns, RecentCampaign } from './campaigns';
+import { CampaignDetail, Campaigns } from './campaigns';
+import { WorkspaceHome } from './workspace-home';
 import './styles.css';
 
 type SystemStatus = {
@@ -73,13 +74,13 @@ function App() {
       <header>
         {screen.state === 'loading' ? <span className="brand">교재 마케팅 작업실</span> : <a className="brand" href="/">교재 마케팅 작업실</a>}
         {screen.state === 'ready' && <nav aria-label="주 메뉴">
-          <a href="/" aria-current={campaign ? undefined : 'page'}>연결 상태</a>
+          <a href="/" aria-current={campaign ? undefined : 'page'}>개인 홈</a>
           <a href="/campaigns" aria-current={campaign ? 'page' : undefined}>캠페인</a>
         </nav>}
       </header>
       <main>
         {(!campaignId || screen.state !== 'ready') && <div className="heading">
-          <h1>{campaign ? '캠페인' : '로컬 실행 상태'}</h1>
+          <h1>{campaign ? '캠페인' : '개인 홈'}</h1>
           {screen.state === 'ready' && !campaign && <button onClick={refresh}>상태 새로고침</button>}
         </div>}
         {screen.state === 'loading' && <p role="status">연결을 확인하고 있습니다.</p>}
@@ -89,11 +90,12 @@ function App() {
           ? <CampaignDetail id={campaignId} request={request} />
           : <Campaigns request={request} />)}
         {screen.state === 'ready' && !campaign && (
+          <>
+          <WorkspaceHome request={request} />
           <div className="cards">
             <section aria-labelledby="storage-title">
               <h2 id="storage-title">작업 데이터</h2>
               <p>{screen.status.workspace.storage} · <code>{screen.status.workspace.directory}</code></p>
-              <RecentCampaign request={request} />
             </section>
             <section aria-labelledby="model-title">
               <h2 id="model-title">로컬 모델</h2>
@@ -105,6 +107,7 @@ function App() {
               {screen.status.ollama.state === 'models_missing' && <p>모델 등록을 마친 뒤 연결 상태를 다시 확인해 주세요.</p>}
             </section>
           </div>
+          </>
         )}
         {screen.state === 'ready' && (
           <button className="end-session" onClick={() => void closeSession(screen.csrfToken)}>브라우저 연결 종료</button>
