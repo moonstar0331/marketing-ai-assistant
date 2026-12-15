@@ -1,4 +1,5 @@
 import json
+import math
 import time
 
 import httpx
@@ -21,6 +22,17 @@ class Ollama:
             return {"state": "unavailable", "models": configured, "missing": []}
         missing = [model for model in configured if model not in installed]
         return {"state": "models_missing" if missing else "ready", "models": configured, "missing": missing}
+
+    async def embed(self, passages: list[str]) -> list[list[float]]:
+        async with httpx.AsyncClient(base_url=self.settings.ollama_url, timeout=45, trust_env=False) as client:
+            response = await client.post(
+                "/api/embed", json={"model": self.settings.embedding_model, "input": passages, "truncate": False},
+            )
+            response.raise_for_status()
+            vectors = response.json()["embeddings"]
+        if len(vectors) != len(passages) or any(not vector or not all(math.isfinite(value) for value in vector) for vector in vectors):
+            raise ValueError("Invalid embedding response")
+        return vectors
 
     async def probe(self, context: int) -> dict:
         readiness = await self.status()

@@ -61,6 +61,7 @@ def ocr_probe(image: Path, executable: str, tessdata_dir: Path | None = None) ->
                 "text": word["text"],
                 "box": [int(word[key]) for key in ("left", "top", "width", "height")],
                 "confidence": float(word["conf"]),
+                "line": [int(word[key]) for key in ("block_num", "par_num", "line_num")],
             }
             for word in words
         ],

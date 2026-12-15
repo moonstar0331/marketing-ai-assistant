@@ -3,7 +3,9 @@ import json
 import os
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
+from sqlite3 import Connection
 from typing import BinaryIO
 from uuid import uuid4
 
@@ -18,21 +20,26 @@ class Workspace:
     def initialize(self) -> None:
         initialize(self.database)
 
-    def store_original(self, stream: BinaryIO) -> tuple[str, int]:
+    def original_path(self, digest: str) -> Path:
+        return self.directory / "originals" / digest
+
+    def store_original(self, stream: BinaryIO, *, max_bytes: int | None = None) -> tuple[str, int]:
         originals = self.directory / "originals"
         originals.mkdir(parents=True, exist_ok=True)
         checksum = hashlib.sha256()
         size = 0
-        with tempfile.NamedTemporaryFile(dir=originals, delete=False) as temporary:
+        with tempfile.NamedTemporaryFile(dir=originals, prefix=".upload-", delete=False) as temporary:
             staging = Path(temporary.name)
             try:
                 while block := stream.read(1024 * 1024):
+                    size += len(block)
+                    if max_bytes is not None and size > max_bytes:
+                        raise ValueError("파일 크기 제한을 초과했습니다.")
                     temporary.write(block)
                     checksum.update(block)
-                    size += len(block)
                 temporary.close()
                 digest = checksum.hexdigest()
-                target = originals / digest
+                target = self.original_path(digest)
                 if not target.exists():
                     os.replace(staging, target)
             finally:
@@ -41,15 +48,19 @@ class Workspace:
         return digest, size
 
     def create_job(self, kind: str, unit_keys: list[str]) -> str:
+        with transaction(self.database) as db:
+            return self.enqueue(db, kind, unit_keys)
+
+    @staticmethod
+    def enqueue(db: Connection, kind: str, unit_keys: list[str]) -> str:
         if not unit_keys or len(set(unit_keys)) != len(unit_keys):
             raise ValueError("A job requires unique processing units")
         job_id = str(uuid4())
-        with transaction(self.database) as db:
-            db.execute("INSERT INTO jobs VALUES (?, ?, 'queued', ?)", (job_id, kind, time.time_ns()))
-            db.executemany(
-                "INSERT INTO job_units (job_id, unit_key, position, status) VALUES (?, ?, ?, 'pending')",
-                ((job_id, key, position) for position, key in enumerate(unit_keys)),
-            )
+        db.execute("INSERT INTO jobs VALUES (?, ?, 'queued', ?)", (job_id, kind, time.time_ns()))
+        db.executemany(
+            "INSERT INTO job_units (job_id, unit_key, position, status) VALUES (?, ?, ?, 'pending')",
+            ((job_id, key, position) for position, key in enumerate(unit_keys)),
+        )
         return job_id
 
     def recover_interrupted_jobs(self) -> None:
@@ -74,7 +85,10 @@ class Workspace:
             ).fetchall()
         return [unit["unit_key"] for unit in units]
 
-    def record_unit(self, job_id: str, unit_key: str, *, result: dict | None = None, error_code: str | None = None) -> bool:
+    def record_unit(
+        self, job_id: str, unit_key: str, *, result: dict | None = None,
+        error_code: str | None = None, on_commit: Callable[[Connection], None] | None = None,
+    ) -> bool:
         if (result is None) == (error_code is None):
             raise ValueError("Provide a processing result or an error code")
         status = "completed" if error_code is None else "failed"
@@ -86,6 +100,8 @@ class Workspace:
                 (status, json.dumps(result, ensure_ascii=False) if result is not None else None, error_code, job_id, unit_key, job_id),
             ).rowcount
             if changed:
+                if on_commit is not None:
+                    on_commit(db)
                 counts = self._counts(db, job_id)
                 if counts["pending"] == 0:
                     final_status = "completed"
@@ -97,8 +113,9 @@ class Workspace:
     def retry_failed_units(self, job_id: str) -> bool:
         with transaction(self.database) as db:
             changed = db.execute(
-                "UPDATE jobs SET status = 'queued' WHERE id = ? AND status IN ('failed', 'partial')",
-                (job_id,),
+                """UPDATE jobs SET status = 'queued' WHERE id = ? AND status IN ('failed', 'partial', 'cancelled')
+                   AND EXISTS (SELECT 1 FROM job_units WHERE job_id = ? AND status <> 'completed')""",
+                (job_id, job_id),
             ).rowcount
             if changed:
                 db.execute(

@@ -58,6 +58,9 @@ def write_documents(output: Path, font_path: Path) -> None:
     scan.save(output / "scan.jpg", quality=94)
     digital = b"BT /F1 22 Tf 240 350 Td (2026 practice: 120 items) Tj ET"
     write_pdf(output / "text-reference.pdf", digital)
+    grid = b"0 0 0 RG 1 w 60 250 320 90 re S 220 250 m 220 340 l S 60 295 m 380 295 l S\n"
+    labels = b"BT /F1 18 Tf 72 314 Td (Item) Tj 160 0 Td (Value) Tj -160 -46 Td (Problems) Tj 160 0 Td (120) Tj ET"
+    write_pdf(output / "table-reference.pdf", grid + labels)
     write_pdf(output / "scan-only.pdf", b"q 590 0 0 206 25 110 cm /Scan Do Q", scan)
     write_pdf(
         output / "mixed-rotation-crop.pdf",

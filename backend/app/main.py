@@ -1,3 +1,4 @@
+import asyncio
 import secrets
 from contextlib import asynccontextmanager
 
@@ -6,28 +7,53 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.api.campaigns import build_router
 from app.api.sessions import COOKIE_NAME, SESSION_SECONDS, Sessions, csrf_token
 from app.config import Settings
+from app.db.catalog import Catalog
+from app.db.documents import Conflict, Documents
 from app.db.workspace import Workspace
+from app.ingestion.formats import MAX_REQUEST_BYTES
+from app.services.ingestion import Ingestion
 from app.services.ollama import Ollama
+from app.services.search import Search
 
 
 class BrowserTicket(BaseModel):
     ticket: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
 
 
-def create_app(settings: Settings) -> FastAPI:
+def create_app(settings: Settings, *, embedding_provider=None, extractor=None) -> FastAPI:
     workspace = Workspace(settings.data_dir)
     sessions = Sessions(workspace.database)
     ollama = Ollama(settings)
+    catalog = Catalog(workspace.database)
+    documents = Documents(workspace)
+    ingestion = Ingestion(documents, extractor) if extractor is not None else Ingestion(documents)
+    search = Search(workspace.database, settings.embedding_model, embedding_provider or ollama.embed)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         workspace.initialize()
+        documents.clean_staging_files()
         workspace.recover_interrupted_jobs()
-        yield
+        workers = [asyncio.create_task(ingestion.run()), asyncio.create_task(search.run())]
+        try:
+            yield
+        finally:
+            for worker in workers:
+                worker.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.exception_handler(KeyError)
+    async def missing_record(_request: Request, _error: KeyError):
+        return JSONResponse({"detail": "요청한 작업이나 자료를 찾을 수 없습니다."}, status_code=404)
+
+    @app.exception_handler(Conflict)
+    async def record_conflict(_request: Request, error: Conflict):
+        return JSONResponse({"detail": str(error)}, status_code=409)
 
     @app.middleware("http")
     async def local_browser_boundary(request: Request, call_next):
@@ -36,6 +62,10 @@ def create_app(settings: Settings) -> FastAPI:
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             if request.headers.getlist("origin") != [settings.origin]:
                 return JSONResponse({"detail": "Invalid Origin"}, status_code=403)
+        if request.method == "POST" and request.url.path.startswith("/api/campaigns/") and request.url.path.endswith("/documents"):
+            length = request.headers.get("content-length", "")
+            if not length.isascii() or not length.isdecimal() or len(length) > 10 or int(length) > MAX_REQUEST_BYTES:
+                return JSONResponse({"detail": "한 번에 최대 100MB까지 등록할 수 있습니다."}, status_code=413)
         response = await call_next(request)
         if request.url.path.startswith("/api/") or request.url.path == "/":
             response.headers["Cache-Control"] = "no-store"
@@ -51,6 +81,14 @@ def create_app(settings: Settings) -> FastAPI:
         session = request.cookies.get(COOKIE_NAME, "")
         if len(session) != 43 or not sessions.valid(session):
             raise HTTPException(status_code=401, detail="A local browser session is required")
+        return session
+
+    def writable_session(request: Request) -> str:
+        session = authenticated(request)
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            supplied = request.headers.get("X-CSRF-Token", "").encode("utf-8")
+            if not secrets.compare_digest(supplied, csrf_token(session).encode("ascii")):
+                raise HTTPException(status_code=403, detail="Invalid CSRF token")
         return session
 
     @app.get("/api/health")
@@ -71,10 +109,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.delete("/api/session", status_code=204)
     def close_session(request: Request):
-        session = authenticated(request)
-        supplied = request.headers.get("X-CSRF-Token", "").encode("utf-8")
-        if not secrets.compare_digest(supplied, csrf_token(session).encode("ascii")):
-            raise HTTPException(status_code=403, detail="Invalid CSRF token")
+        session = writable_session(request)
         sessions.revoke(session)
         response = Response(status_code=204)
         response.delete_cookie(COOKIE_NAME, path="/api", httponly=True, samesite="strict")
@@ -88,6 +123,7 @@ def create_app(settings: Settings) -> FastAPI:
             "ollama": await ollama.status(),
         }
 
+    app.include_router(build_router(catalog, documents, search, writable_session))
     app.mount("/assets", StaticFiles(directory=settings.static_dir / "assets", check_dir=False), name="assets")
 
     @app.get("/", include_in_schema=False)

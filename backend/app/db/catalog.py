@@ -1,0 +1,63 @@
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from .database import connection, transaction
+
+CAMPAIGN_SELECT = """
+    SELECT c.*, e.book_id, e.label AS edition, e.release_date, b.title AS book_title
+    FROM campaigns c JOIN editions e ON e.id = c.edition_id JOIN books b ON b.id = e.book_id
+"""
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+class Catalog:
+    def __init__(self, database: Path) -> None:
+        self.database = database
+
+    def campaigns(self) -> list[dict]:
+        with connection(self.database) as db:
+            return [dict(row) for row in db.execute(CAMPAIGN_SELECT + " ORDER BY last_opened DESC, created_at DESC")]
+
+    def campaign(self, campaign_id: str) -> dict:
+        with connection(self.database) as db:
+            row = db.execute(CAMPAIGN_SELECT + " WHERE c.id = ?", (campaign_id,)).fetchone()
+            if row is None:
+                raise KeyError(campaign_id)
+            return dict(row)
+
+    def create(self, book_title: str, edition: str, title: str, notes: str, release_date: str | None, deadline: str | None) -> dict:
+        campaign_id = str(uuid4())
+        with transaction(self.database) as db:
+            db.execute("INSERT INTO books VALUES (?, ?) ON CONFLICT(title) DO NOTHING", (str(uuid4()), book_title))
+            book_id = db.execute("SELECT id FROM books WHERE title = ?", (book_title,)).fetchone()[0]
+            db.execute(
+                "INSERT INTO editions VALUES (?, ?, ?, ?) ON CONFLICT(book_id, label) DO NOTHING",
+                (str(uuid4()), book_id, edition, release_date),
+            )
+            edition_id = db.execute("SELECT id FROM editions WHERE book_id = ? AND label = ?", (book_id, edition)).fetchone()[0]
+            if release_date:
+                db.execute("UPDATE editions SET release_date = coalesce(release_date, ?) WHERE id = ?", (release_date, edition_id))
+            db.execute(
+                "INSERT INTO campaigns (id, edition_id, title, notes, deadline, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (campaign_id, edition_id, title, notes, deadline, now()),
+            )
+        return self.campaign(campaign_id)
+
+    def update(self, campaign_id: str, title: str, notes: str, deadline: str | None) -> dict:
+        with transaction(self.database) as db:
+            changed = db.execute(
+                "UPDATE campaigns SET title = ?, notes = ?, deadline = ? WHERE id = ?",
+                (title, notes, deadline, campaign_id),
+            ).rowcount
+            if not changed:
+                raise KeyError(campaign_id)
+        return self.campaign(campaign_id)
+
+    def open(self, campaign_id: str) -> None:
+        with transaction(self.database) as db:
+            if not db.execute("UPDATE campaigns SET last_opened = ? WHERE id = ?", (now(), campaign_id)).rowcount:
+                raise KeyError(campaign_id)

@@ -2,9 +2,9 @@
 
 Windows 개인 PC에서 브라우저로 여는 로컬 웹앱입니다. 교육 도서 마케팅 담당자가 교재 자료를 검토하고, 원문에 근거한 홍보 문구를 작성하고, 광고 성과를 다음 작업에 연결하는 것이 목표입니다.
 
-현재 작업본에서는 Windows 실행과 브라우저 연결, 로컬 저장, 모델 연결 상태 확인, 가상 교재·광고 샘플과 기술 검증 도구를 제공합니다. 교재 등록과 검색, 콘텐츠 제작, 광고 분석 화면은 [작업계획의 T06 이후](education-marketing-ai-assistant-work-plan.md#b-자료와-근거)에서 구현합니다.
+현재 작업본에서는 교재·판본·캠페인 관리, 자료 일괄 등록, 원문 위치 확인과 OCR 보정, 승인한 자료의 키워드·의미 검색을 제공합니다. 사실표 검토, 채널 콘텐츠 제작과 광고 분석은 [작업계획의 T13 이후](education-marketing-ai-assistant-work-plan.md#c-사실-확인과-콘텐츠-제작)에서 진행합니다. 마케팅 업무 관점의 설명은 [교재 마케팅 작업실 소개](marketing-ai-assistant-introduction.md)에서 볼 수 있습니다.
 
-## 전체 업무 흐름
+## 제품의 전체 업무 흐름
 
 1. 교재와 판본을 구분해 캠페인을 만들고 PDF·DOCX·스캔 자료를 등록합니다.
 2. 앱이 교재명, 대상 학년, 교육과정, 문항 수를 추출합니다. 담당자가 원문을 보며 사실을 확인합니다.
@@ -34,7 +34,9 @@ models/              Ollama 모델 등록 설정
 docker-compose.yml   app · ollama 서비스와 데이터 볼륨
 ```
 
-## Windows에서 시작하기
+## 시작하기
+
+### Windows PowerShell
 
 Docker Desktop을 WSL 2 백엔드로 실행할 수 있는 Windows PC가 필요합니다. 사내 PC에서 Docker 실행 권한과 사용 조건을 확인하고 Docker Desktop이 실행 중인지 확인합니다. `docker version`의 서버 항목에서 Docker Engine 28 이상을 확인할 수 있습니다. 기본 검증 브라우저는 Edge입니다.
 
@@ -46,6 +48,31 @@ Copy-Item .env.example .env
 ```
 
 이미지를 다시 빌드할 필요가 없으면 `.\scripts\start.ps1`을 실행합니다. 스크립트가 올바른 로컬 포트로 브라우저를 열고 짧은 수명의 연결 토큰을 교환합니다. 포트가 겹치면 `.env`의 `APP_PORT` 값을 바꿔 다시 실행합니다. 종료할 때는 `.\scripts\stop.ps1`을 사용합니다. 이 스크립트는 컨테이너를 중지하고 작업 데이터와 모델을 보존합니다.
+
+### macOS와 Linux의 Bash
+
+macOS는 Docker Desktop, Linux는 Docker Engine과 Compose 플러그인을 준비합니다. `docker version`에서 서버가 표시되고 Engine 버전이 28 이상인지 확인합니다. 아래 명령은 두 운영체제에서 공통으로 사용합니다. [macOS Docker 설치](https://docs.docker.com/desktop/setup/install/mac-install/) · [Linux Compose 플러그인 설치](https://docs.docker.com/compose/install/linux/)
+
+```bash
+# 저장소 루트에서 최초 빌드·실행
+test -f .env || cp .env.example .env
+docker compose up -d --build --wait
+
+# 실행된 주소와 일회용 브라우저 연결 토큰을 받습니다.
+address=$(docker compose port app 8000)
+ticket=$(docker compose exec -T app python -m app.cli browser-ticket)
+url="http://${address}/#ticket=${ticket}"
+```
+
+```bash
+# macOS 기본 브라우저 열기
+open "$url"
+
+# Linux 데스크톱 기본 브라우저 열기
+xdg-open "$url"
+```
+
+둘 중 해당하는 명령만 실행합니다. 데스크톱 실행 명령이 없는 환경에서는 같은 PC의 브라우저에 주소를 직접 열 수 있습니다. 브라우저 연결이 만료되면 토큰 발급 명령을 다시 실행합니다. 재시작은 `docker compose up -d --wait`, 종료는 `docker compose stop`을 사용합니다. Windows Git Bash에서 컨테이너의 `/models`나 `/tmp`를 명령에 전달할 때는 `export MSYS_NO_PATHCONV=1`로 해당 경로를 유지합니다.
 
 ### 첫 테스트 PC의 모델 선택
 
@@ -62,6 +89,17 @@ Intel UHD Graphics 630이 있는 PC에서는 Docker Desktop의 Windows GPU 경�
 ```powershell
 .\scripts\import-models.ps1
 docker compose exec -T app python -m app.cli probe-model --context 4096
+```
+
+```bash
+# macOS·Linux의 Bash에서 기본 모델 등록
+docker compose exec -T ollama ollama create marketing-qwen3:0.6b-q8-0 -f /models/Modelfile.smoke
+docker compose exec -T ollama ollama create marketing-qwen3:embedding-0.6b-q8-0 -f /models/Modelfile.embedding
+docker compose exec -T app python -m app.cli probe-model --context 4096
+
+# 4B 비교가 필요한 경우, .env의 APP_GENERATION_MODEL도 해당 이름으로 바꿉니다.
+docker compose exec -T ollama ollama create marketing-qwen3.5:4b-q4-k-m -f /models/Modelfile.quality
+docker compose up -d --wait
 ```
 
 모델 등록 후 브라우저의 **상태 새로고침** 버튼을 누르면 연결 상태가 바뀝니다. 검증 명령은 가상 교재 문항 수의 구조화 응답, 임베딩 벡터 길이, 모델 로딩·교체 시간을 출력합니다. Ollama의 클라우드 기능은 꺼져 있고, 모델 등록은 PC에 준비한 GGUF를 사용합니다.
@@ -84,7 +122,21 @@ Pop-Location
 docker compose config -q
 ```
 
-Vite 개발 서버를 사용할 때 브라우저 주소는 `http://127.0.0.1:5173`입니다. 이 주소에 맞게 백엔드의 `APP_ORIGIN`을 설정하면 Vite가 같은 출처의 `/api` 요청을 FastAPI에 전달합니다. Docker로 빌드한 화면을 확인할 때는 실행 스크립트가 브라우저 세션까지 엽니다.
+macOS·Linux에서는 아래 명령을 사용합니다. `KOREAN_FONT`에는 해당 PC에 설치된 한글 글꼴 파일의 실제 경로를 지정합니다.
+
+```bash
+# 저장소 루트에서 실행
+python3.13 -m venv .venv
+.venv/bin/python -m pip install -e './backend[fixtures]'
+KOREAN_FONT='/path/to/installed-korean-font.ttf'
+.venv/bin/python scripts/generate-fixtures.py --font "$KOREAN_FONT"
+.venv/bin/python -m unittest discover -s backend/tests -v
+
+(cd frontend && npm ci && npm run build)
+docker compose config -q
+```
+
+Vite 개발 서버를 사용할 때 브라우저 주소는 `http://127.0.0.1:5173`입니다. 이 주소에 맞게 백엔드의 `APP_ORIGIN`을 설정하면 Vite가 같은 출처의 `/api` 요청을 FastAPI에 전달합니다. Docker로 빌드한 화면을 확인할 때는 해당 운영체제의 브라우저 연결 명령을 사용합니다.
 
 가상 샘플은 `fixtures/generated/`에 생성합니다. 구판·신판과 편집부·영업부의 문항 수 차이, 한글·숫자 스캔, 회전·크롭 PDF 및 중복·수정 광고 파일을 포함합니다. [샘플 기대 결과](fixtures/expected.json)
 
@@ -93,6 +145,15 @@ docker compose exec -T app python -m app.cli check-database
 docker compose cp fixtures/generated app:/tmp/fixtures
 docker compose exec -T app python -m app.cli probe-documents /tmp/fixtures --preview /tmp/pdf-alignment.png
 New-Item -ItemType Directory -Force tmp | Out-Null
+docker compose cp app:/tmp/pdf-alignment.png tmp/pdf-alignment.png
+```
+
+```bash
+# macOS·Linux의 Bash에서 문서 검증
+docker compose exec -T app python -m app.cli check-database
+docker compose cp fixtures/generated app:/tmp/fixtures
+docker compose exec -T app python -m app.cli probe-documents /tmp/fixtures --preview /tmp/pdf-alignment.png
+mkdir -p tmp
 docker compose cp app:/tmp/pdf-alignment.png tmp/pdf-alignment.png
 ```
 
@@ -114,3 +175,4 @@ docker compose cp app:/tmp/pdf-alignment.png tmp/pdf-alignment.png
 - [기술 스택 및 설계](education-marketing-ai-assistant-design.md)
 - [작업계획과 진행 현황](education-marketing-ai-assistant-work-plan.md)
 - [T01~T05 검증 기록](fixtures/validation-t01-t05.md)
+- [T06~T12 검증 기록](fixtures/validation-t06-t12.md)

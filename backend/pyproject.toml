@@ -13,10 +13,12 @@ dependencies = [
     "pdfplumber==0.11.11",
     "pypdfium2==5.15.2",
     "Pillow==13.0.0",
+    "python-docx==1.2.0",
+    "python-multipart==0.0.34",
 ]
 
 [project.optional-dependencies]
-fixtures = ["python-docx>=1.2,<2", "openpyxl>=3.1,<4"]
+fixtures = ["openpyxl>=3.1,<4"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]

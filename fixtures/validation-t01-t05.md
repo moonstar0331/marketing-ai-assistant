@@ -45,7 +45,7 @@ Ollama 환경을 준비할 수 없어 같은 [Qwen3 0.6B Q8_0 GGUF](https://hugg
 
 ## 사용자 Docker 환경에서 재검증
 
-1. [Windows 실행 안내](../README.md#windows에서-시작하기)에 따라 Docker Desktop을 시작하고 `scripts/start.ps1 -Build`로 컨테이너를 띄운다.
+1. [Windows 실행 안내](../README.md#windows-powershell)에 따라 Docker Desktop을 시작하고 `scripts/start.ps1 -Build`로 컨테이너를 띄운다.
 2. 실제 작업 볼륨으로 파일과 테스트 레코드를 다시 열고, 다른 장치에서 웹 포트에 접근할 수 없는지 확인한다.
 3. 0.6B와 임베딩 GGUF를 등록한다. `docker compose exec -T app python -m app.cli probe-model --context 4096`으로 구조화 응답, 임베딩 벡터 길이, 모델이 바뀔 때의 처리 시간을 기록한다. 품질 비교 시 같은 입력과 4K 문맥에서 4B를 시험한다.
 4. [문서 검증 명령](../README.md#개발과-검증)을 동일한 `app` 이미지에서 반복한다. UHD 630 PC에서는 CPU, RAM, WSL 2 메모리 한도, 로딩·응답 시간과 OCR 처리 시간을 함께 기록한다.

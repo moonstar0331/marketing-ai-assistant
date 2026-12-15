@@ -21,6 +21,7 @@
     "rectangle": [165, 350, 225, 375],
     "max_error_px": 2
   },
+  "pdf_table": {"file": "table-reference.pdf", "page": 1, "table": 1, "row": 2, "column": 2, "text": "120", "header": "Problems"},
   "ocr": {
     "files": ["scan.png", "scan.jpg", "scan-only.pdf"],
     "terms": ["한걸음", "수학", "ISBN", "978-89-0000-000-0", "120", "개", "2026-01-15"]

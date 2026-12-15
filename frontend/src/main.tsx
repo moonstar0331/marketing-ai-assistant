@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { localApi } from './api';
+import { CampaignDetail, Campaigns, RecentCampaign } from './campaigns';
 import './styles.css';
 
 type SystemStatus = {
@@ -25,14 +27,14 @@ const modelStates = {
 
 async function loadScreen(): Promise<Screen> {
   const ticket = new URLSearchParams(window.location.hash.slice(1)).get('ticket');
-  if (ticket) {
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-  }
   const session = await fetch('/api/session', ticket ? {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ticket }),
   } : undefined);
+  if (ticket) {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  }
   if (!session.ok) return { state: session.status === 401 ? 'disconnected' : 'error' };
   const { csrfToken } = await session.json() as { csrfToken: string };
   const response = await fetch('/api/status');
@@ -44,6 +46,9 @@ async function loadScreen(): Promise<Screen> {
 function App() {
   const [screen, setScreen] = useState<Screen>({ state: 'loading' });
   const campaign = window.location.pathname.startsWith('/campaigns');
+  const campaignId = window.location.pathname.split('/')[2];
+  const csrf = screen.state === 'ready' ? screen.csrfToken : '';
+  const request = useMemo(() => localApi(csrf), [csrf]);
 
   const refresh = () => {
     setScreen({ state: 'loading' });
@@ -66,26 +71,29 @@ function App() {
   return (
     <>
       <header>
-        <a className="brand" href="/">교재 마케팅 작업실</a>
-        <nav aria-label="주 메뉴">
+        {screen.state === 'loading' ? <span className="brand">교재 마케팅 작업실</span> : <a className="brand" href="/">교재 마케팅 작업실</a>}
+        {screen.state === 'ready' && <nav aria-label="주 메뉴">
           <a href="/" aria-current={campaign ? undefined : 'page'}>연결 상태</a>
           <a href="/campaigns" aria-current={campaign ? 'page' : undefined}>캠페인</a>
-        </nav>
+        </nav>}
       </header>
       <main>
-        <div className="heading">
+        {(!campaignId || screen.state !== 'ready') && <div className="heading">
           <h1>{campaign ? '캠페인' : '로컬 실행 상태'}</h1>
           {screen.state === 'ready' && !campaign && <button onClick={refresh}>상태 새로고침</button>}
-        </div>
+        </div>}
         {screen.state === 'loading' && <p role="status">연결을 확인하고 있습니다.</p>}
         {screen.state === 'disconnected' && <p role="status">브라우저 연결이 만료되었습니다. Windows에서 실행 스크립트로 작업실을 다시 열어 주세요.</p>}
         {screen.state === 'error' && <p role="alert">작업실에 연결할 수 없습니다. 실행 스크립트와 포트 설정을 확인한 뒤 <button onClick={refresh}>다시 확인</button>해 주세요.</p>}
-        {screen.state === 'ready' && campaign && <p>등록된 캠페인이 없습니다.</p>}
+        {screen.state === 'ready' && campaign && (campaignId
+          ? <CampaignDetail id={campaignId} request={request} />
+          : <Campaigns request={request} />)}
         {screen.state === 'ready' && !campaign && (
           <div className="cards">
             <section aria-labelledby="storage-title">
               <h2 id="storage-title">작업 데이터</h2>
               <p>{screen.status.workspace.storage} · <code>{screen.status.workspace.directory}</code></p>
+              <RecentCampaign request={request} />
             </section>
             <section aria-labelledby="model-title">
               <h2 id="model-title">로컬 모델</h2>
