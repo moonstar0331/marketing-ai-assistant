@@ -263,7 +263,8 @@ class Generation:
                 if len(self._message(context).encode()) > 6900:
                     raise Conflict("전송할 자료 분량이 큽니다. 발췌나 메모를 줄여 주세요.")
                 model = self.external.client.model
-                digest = self._payload_digest(request_id, self._external_payload(context, purpose))
+                context["external_binding"] = self.external.client.binding
+                digest = self._payload_digest(request_id, self._external_payload(context, purpose, model))
             db.execute(
                 """INSERT INTO generation_requests (id, campaign_id, draft_id, base_revision_id, purpose, provider, model,
                    prompt_version, template_version, context, status, created_at, external_payload_digest)
@@ -312,8 +313,9 @@ class Generation:
     def _check_model(self, run):
         if run["provider"] == "local" and run["model"] != self.model:
             raise Conflict("생성 모델이 변경되었습니다. 미리보기부터 다시 요청해 주세요.")
-        if run["provider"] == "openai" and run["model"] != self.external.client.model:
-            raise Conflict("GPT 모델이 변경되었습니다. 미리보기부터 다시 요청해 주세요.")
+        if run["provider"] == "openai" and (run["model"] != self.external.client.model
+                or run["context"].get("external_binding", "api_key") != self.external.client.binding):
+            raise Conflict("GPT 연결 계정 또는 모델이 변경되었습니다. 미리보기부터 다시 요청해 주세요.")
 
     def _check_external(self, db, campaign_id, context):
         self.external.require_enabled(db)
@@ -323,20 +325,25 @@ class Generation:
         if memo := context.get("external_memo"):
             self.external.require_memo(db, campaign_id, memo["sha"])
 
-    def _external_payload(self, context, purpose):
-        return self.external.client.payload(self.messages(context), _schema(context, purpose, size_constraints=False))
+    def _external_payload(self, context, purpose, model):
+        return self.external.client.payload(self.messages(context), _schema(context, purpose, size_constraints=False),
+                                            model, context.get("external_binding", "api_key"))
 
     @staticmethod
     def _payload_digest(request_id, payload):
         return text_digest(json.dumps([request_id, payload], sort_keys=True, ensure_ascii=False))
 
     def _confirmed_payload(self, run):
-        payload = self._external_payload(run["context"], run["purpose"])
+        payload = self._external_payload(run["context"], run["purpose"], run["model"])
         if self._payload_digest(run["id"], payload) != run["external_payload_digest"]:
             raise Conflict("GPT 전송 입력이 변경되었습니다. 미리보기를 다시 열어 주세요.")
         return payload
 
     async def _send_external(self, campaign_id, request_id):
+        pending = self.get(campaign_id, request_id)
+        if pending["status"] != "running" or not pending["external_consent_at"]:
+            raise Conflict("GPT 전송 동의가 없거나 요청이 취소되었습니다.")
+        credential = await self.external.client.authorization(pending["context"].get("external_binding", "api_key"), pending["model"])
         with transaction(self.database) as db:
             run = self.row(db, campaign_id, request_id)
             if run["provider"] != "openai" or run["status"] != "running" or not run["external_consent_at"] or run["external_dispatched_at"]:
@@ -346,7 +353,7 @@ class Generation:
             self._check_external(db, campaign_id, run["context"])
             payload = self._confirmed_payload(run)
             db.execute("UPDATE generation_requests SET external_dispatched_at = ? WHERE id = ?", (now(), request_id))
-        return await self.external.client.generate(payload)
+        return await self.external.client.generate(payload, credential)
 
     @staticmethod
     def _message(context):

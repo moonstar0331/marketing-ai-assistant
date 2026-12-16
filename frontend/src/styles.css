@@ -242,8 +242,18 @@ small { font-size: .82rem; }
 .removable-row { display: flex; align-items: center; gap: .65rem; }
 .removable-row > a, .removed-item { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .removed-item { margin-inline-end: auto; }
-.remove-button { flex: 0 0 auto; white-space: nowrap; }
-.remove-button:hover { color: var(--bad); border-color: var(--bad); }
+button.remove-button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  color: #fff;
+  background: #b8332e;
+  border-color: #b8332e;
+}
+button.remove-button:hover:not(:disabled) { background: #982721; border-color: #982721; }
 #trash-title { scroll-margin-top: 5rem; }
 .list-row, .search-results li, .document-entry { padding: .85rem .6rem; border-bottom: 1px solid var(--line); border-radius: .4rem; transition: background-color .12s; }
 .list-row:hover { background: var(--card-alt); }

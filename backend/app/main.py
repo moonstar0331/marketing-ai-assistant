@@ -3,14 +3,14 @@ import secrets
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.api.ads import ads_router
 from app.api.campaigns import build_router
 from app.api.editorial import editorial_router
-from app.api.external import external_router
+from app.api.external import CHATGPT_COOKIE, external_router
 from app.api.recovery import recovery_router
 from app.api.sessions import COOKIE_NAME, SESSION_SECONDS, Sessions, csrf_token
 from app.api.trash import trash_router
@@ -22,6 +22,7 @@ from app.db.trash import Trash
 from app.db.workspace import Workspace
 from app.ingestion.formats import MAX_REQUEST_BYTES
 from app.services.ads import MAX_AD_FILE_BYTES, Ads
+from app.services.chatgpt_signin import CALLBACK_PATH
 from app.services.drafts import Drafts
 from app.services.external_policy import ExternalPolicy
 from app.services.facts import Facts
@@ -78,6 +79,10 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
 
     @app.middleware("http")
     async def local_browser_boundary(request: Request, call_next):
+        callback = request.url.path == CALLBACK_PATH
+        if callback:
+            request.state.chatgpt_query = request.query_params
+            request.scope["query_string"] = b""  # keep authorization codes out of server access logs
         if request.headers.getlist("host") != [settings.host]:
             return JSONResponse({"detail": "Invalid Host"}, status_code=400)
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
@@ -92,7 +97,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
             if not length.isascii() or not length.isdecimal() or len(length) > 10 or int(length) > MAX_AD_FILE_BYTES + 1024 * 1024:
                 return JSONResponse({"detail": "광고 파일은 20MB 이하여야 합니다."}, status_code=413)
         response = await call_next(request)
-        if request.url.path.startswith("/api/") or request.url.path == "/":
+        if callback or request.url.path.startswith("/api/") or request.url.path == "/":
             response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
@@ -147,6 +152,15 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
             "workspace": {"directory": str(workspace.directory), "storage": "SQLite"},
             "ollama": await ollama.status(),
         }
+
+    @app.get(CALLBACK_PATH, include_in_schema=False)
+    async def chatgpt_callback(request: Request):
+        outcome = await external.client.chatgpt.finish(request.state.chatgpt_query, request.cookies.get(CHATGPT_COOKIE, ""),
+                                                       sessions.valid, lambda: external.set_enabled(False, False))
+        response = RedirectResponse(f"/settings?chatgpt={outcome}#gpt-title", status_code=303)
+        if outcome != "expired":
+            response.delete_cookie(CHATGPT_COOKIE, path=CALLBACK_PATH, httponly=True, samesite="lax")
+        return response
 
     app.include_router(build_router(catalog, documents, search, writable_session))
     app.include_router(editorial_router(catalog, documents, facts, drafts, generation, ads, writable_session))

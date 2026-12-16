@@ -49,6 +49,7 @@ kubeconfig*
 *.log
 *.tmp
 tmp/
+.chatgpt/
 
 # 에디터·OS
 .idea/

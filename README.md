@@ -116,6 +116,17 @@ ollama list
 
 ### 외부 GPT 연결(선택)
 
+#### ChatGPT 계정으로 연결
+
+1. 앱을 열고 **설정 → 외부 GPT → Continue with ChatGPT**를 누릅니다.
+2. OpenAI 로그인 화면에서 계정과 워크스페이스를 고르고 앱의 ChatGPT 플랜 사용에 동의합니다.
+3. 앱으로 돌아오면 계정에서 제공하는 모델을 선택합니다. 사내 외부 처리 승인을 확인한 뒤 **GPT 사용 허용**을 누릅니다.
+4. **AI 초안**에서 **외부 GPT**를 선택합니다. 전송을 허용한 자료를 고르고 미리보기에서 실제 입력을 확인한 뒤 동의하면 실행합니다.
+
+로그인 방식은 `.env`에 GPT 모델명이나 키 파일 경로를 입력할 필요가 없습니다. 기존 앱 실행 명령을 사용하면 됩니다. 이 연결은 사용 자격이 있는 ChatGPT 계정 또는 워크스페이스에서 동작하며, 앱에서 사용한 요청은 해당 플랜으로 집계됩니다. **설정 → 외부 GPT → ChatGPT 연결 해제**에서 계정 연결을 끊을 수 있습니다. [OpenAI 시작 안내](https://developers.openai.com/siwc/quickstart) · [연결 설계](education-marketing-ai-assistant-design.md#chatgpt-로그인-연결)
+
+#### OpenAI API 키로 연결
+
 PC 로컬 모델만 쓸 때는 아래 두 항목을 비워 둡니다. 조직의 외부 처리 승인과 OpenAI API 키를 받았다면, 저장소 밖에 `openai-api-key.txt`를 만들고 발급받은 키만 한 줄로 저장합니다. [OpenAI API 키 발급 안내](https://developers.openai.com/api/docs/quickstart#create-and-export-an-api-key)
 
 ```dotenv
@@ -124,8 +135,6 @@ APP_OPENAI_KEY_FILE=C:/Users/your-name/openai-api-key.txt
 ```
 
 첫 줄은 API 모델 ID이고, 둘째 줄은 방금 만든 파일의 실제 경로입니다. Docker로 실행할 때는 `.\scripts\start.ps1 -OpenAI`를 사용합니다. **설정 → 외부 GPT**에서 연결을 켠 뒤 발췌·문구·메모의 전송을 허용하고, 요청 미리보기에서 보낼 내용을 확인합니다. [지원 모델](https://developers.openai.com/api/docs/models/gpt-5.4-mini) · [앱의 전송 범위](education-marketing-ai-assistant-ai-technology.md#t28-선택형-gpt-연결)
-
-OpenAI는 **ChatGPT로 로그인**하고 사용 자격이 있는 구독으로 모델을 호출하는 방식도 제공합니다. 이 앱에서 그 방식을 사용하려면 별도의 OAuth 연동과 계정 자격 검증이 필요합니다. [ChatGPT 로그인 설계 검토](education-marketing-ai-assistant-design.md#chatgpt-로그인-연결-검토)
 
 ### macOS와 Linux의 Bash
 

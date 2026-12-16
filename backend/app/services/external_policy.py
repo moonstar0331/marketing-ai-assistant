@@ -20,12 +20,12 @@ class ExternalPolicy:
         enabled = bool(db.execute("SELECT enabled FROM external_settings WHERE id = 1").fetchone()[0])
         configured = self.client.configured()
         return {"enabled": enabled, "configured": configured, "available": enabled and configured,
-                "model": self.client.model}
+                "model": self.client.model, "chatgpt": self.client.chatgpt.public_status()}
 
     def set_enabled(self, enabled: bool, approved: bool) -> dict:
         with transaction(self.database) as db:
             if enabled and (not approved or not self.client.configured()):
-                raise Conflict("외부 처리 승인과 GPT 모델·키 파일 설정을 확인해 주세요.")
+                raise Conflict("외부 처리 승인과 GPT 계정 또는 API 키 설정을 확인해 주세요.")
             db.execute("UPDATE external_settings SET enabled = ? WHERE id = 1", (enabled,))
             if not enabled:
                 db.execute("""UPDATE generation_requests SET status = 'cancelled'
@@ -35,7 +35,7 @@ class ExternalPolicy:
 
     def require_enabled(self, db):
         if not self.settings(db)["available"]:
-            raise Conflict("설정에서 외부 GPT를 활성화하고 키 파일과 모델을 확인해 주세요.")
+            raise Conflict("설정에서 GPT 연결과 모델을 확인하고 외부 GPT 사용을 허용해 주세요.")
 
     @staticmethod
     def memo(db, campaign_id: str) -> dict:

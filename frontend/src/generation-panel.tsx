@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState, type FormEvent } from 'react';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import { evidenceLink, type ContentIndex, type DraftDetail, type GenerationOptions, type GenerationProvider, type GenerationRun } from './editorial-types';
 import { sourceLabel } from './source-viewer';
+import { CHATGPT_USAGE } from './external-settings';
 
 const statuses = { preview: '입력 확인', queued: '대기 중', running: '모델 처리 중', succeeded: '생성 완료', failed: '실패', cancelled: '취소됨' };
 
@@ -136,6 +137,8 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
         {content.is_demo && <option value="demo">가상 교재 데모</option>}<option value="local">PC 로컬 모델</option>
         {options?.external.available && <option value="openai">외부 GPT</option>}
       </select></label>
+      {external && options?.external.chatgpt.active && <p className="subtle">ChatGPT 플랜 사용 · <a href={CHATGPT_USAGE}
+        target="_blank" rel="noreferrer">사용량 관리</a></p>}
       {external && <p className="subtle">전송을 허용한 자료만 아래에 표시합니다. 미리보기에서 질문과 발췌, 참고 문구를 확인한 뒤 전송할 수 있습니다.</p>}
       {continuation && <div className="actions"><span>이전 질문과 답변을 함께 사용합니다.</span>
         <button type="button" className="ghost" onClick={() => setContinuation(undefined)}>이전 대화 빼기</button>

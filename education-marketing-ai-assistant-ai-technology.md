@@ -109,8 +109,9 @@ OCR은 이미지에서 읽은 글자와 표시 위치를 연결한다. 회전하
 
 ## T28 선택형 GPT 연결
 
-- 기본은 로컬 모델이며 외부 전송은 꺼져 있다. 설정의 **외부 GPT**에서 조직 승인 확인을 체크해야 켜지고, 모델명(`APP_OPENAI_MODEL`)과 키 파일(`APP_OPENAI_KEY_FILE`)이 모두 유효할 때만 켤 수 있다. 키 파일은 앱 데이터·정적 폴더 밖에 있어야 하며, Compose secret(`docker/compose.gpt.yml`)으로 웹 컨테이너에만 주입된다. 키는 DB·백업·응답·로그에 남기지 않는다. 오프라인 배포본에서는 이 구성을 쓰지 않는다.
+- 기본은 로컬 모델이며 외부 전송은 꺼져 있다. 설정의 **외부 GPT**에서 ChatGPT 계정 또는 OpenAI API 키로 연결하고 조직 승인 확인을 체크해야 전송할 수 있다. API 키 방식은 `APP_OPENAI_MODEL`과 `APP_OPENAI_KEY_FILE`을 사용한다. 키 파일은 앱 데이터·정적 폴더 밖에 두며, Compose secret으로 웹 컨테이너에만 주입한다. 키는 DB·백업·응답·로그에 남기지 않는다.
 - 전송 허용은 저장본(리비전) 단위다. 원문 발췌(근거로 승인된 자료만)·산출물 저장본·캠페인 메모마다 따로 허용하고, 발췌 보정, 메모 수정, 산출물 새 저장본은 허용 상태를 이어받지 않는다. 광고 성과에서 만든 문구, 허용되지 않은 근거나 메모에서 파생된 문구는 참고 자료로 보낼 수 없다. 파생 이력(`external_inputs`)을 따라 이전 저장본·재사용 원본까지 서버가 검사한다.
 - 요청 흐름은 미리보기 → 동의 → 전송이다. 미리보기가 OpenAI로 보낼 메시지를 그대로 보여주고 요청 ID와 페이로드의 SHA-256을 저장한다. 시작 요청은 그 해시를 다시 보내야 하며, 전송 직전에 설정·허용 상태·모델·페이로드 해시를 다시 검사한다. 한 요청은 한 번만 전송되고(`external_dispatched_at`), 앱을 다시 열면 대기 중인 GPT 요청은 실패 처리된다.
 - 로컬 모델 장애나 오류는 외부로 대체되지 않는다. GPT를 끄면 전송 전 요청은 취소되고, 백업 복원 뒤에는 GPT가 꺼진 상태로 시작한다.
 - API는 Responses API에 `store: false`와 JSON 스키마(strict)로 호출한다. 리다이렉트·프록시 환경 변수는 쓰지 않고, 응답은 로컬과 같은 인용·수치 검증을 거친다. 키·권한·한도·연결 오류는 키 값을 담지 않은 안내 문구로 바꾼다. [정책](backend/app/services/external_policy.py) · [API 클라이언트](backend/app/services/openai_api.py) · [스키마](backend/app/db/migrations/006.sql) · [T28 검증 기록](fixtures/validation-t28.md)
+- 로그인 방식은 PC 루프백 콜백에 들어온 코드와 로그인 시작 세션을 대조한다. OpenAI 공개키로 ID 토큰을 검증하고 ChatGPT 플랜의 모델 사용 권한을 확인한다. 인증 정보는 브라우저와 작업 데이터 백업에서 분리하고, 모델과 계정 선택을 미리보기에 묶는다. 토큰이 만료되면 갱신한 뒤 자료의 전송 권한을 다시 확인한다. 스트림에서 `response.completed`가 도착했을 때만 JSON을 검수한다. [로그인 구현](backend/app/services/chatgpt_signin.py) · [OpenAI 응답 규격](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)

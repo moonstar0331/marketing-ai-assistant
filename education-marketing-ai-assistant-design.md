@@ -178,8 +178,8 @@ flowchart LR
 
 브라우저 클라이언트와 업무 API는 유지하고, 팀 서버가 배정되면 로컬 세션을 사내 인증으로, 파일·SQLite 어댑터를 조직 저장소로, 모델 연결을 승인된 공용 모델로 확장한다. 개인 프로젝트에서 선택한 교재·판본·자료·초안만 이관하며 문서 버전과 근거 ID를 함께 보존한다. 이후 공동 편집·승인·동기화는 별도 권한 모델과 충돌 처리 기준으로 설계한다. 광고 API 수집과 예약 발행은 공식 연동 규격과 테스트 계정이 확보된 채널부터 추가한다.
 
-### ChatGPT 로그인 연결 검토
+### ChatGPT 로그인 연결
 
 - OpenAI의 **Sign in with ChatGPT**는 신원 확인과 ChatGPT 플랜을 이용한 모델 호출 권한을 각각 제공한다. 공식 문서는 오픈소스 앱과 일부 비공개 클라이언트의 플랜 연동을 안내한다. 자격이 있는 Plus·Pro 사용자는 API 키를 발급하지 않고 접속할 수 있다. 이 사내 앱과 조직의 계정 자격은 실계정으로 확인해야 한다. [공식 시작 안내](https://developers.openai.com/siwc/quickstart)
-- 현재 앱의 다음 연결 방식으로 도입하려면 **설정 → 외부 GPT**에 로그인 버튼과 연결 해제를 추가하고, 기본 브라우저 OAuth 동의와 PC 루프백 콜백, 토큰 보관과 갱신을 연결한다. 사용 가능한 모델은 로그인한 계정의 모델 목록에서 고른다. 기존 앱의 로컬 브라우저 접속과 자료 전송 미리보기 및 승인 흐름은 유지한다. [로컬 앱 OAuth 흐름](https://developers.openai.com/siwc/token-sharing-open-source) · [계정별 모델과 호출](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
-- OAuth 호출은 `store: false`와 `stream: true`를 사용하므로, 현재 API 키용 JSON 응답 처리와 분리한다. 시스템 지시는 `instructions`로 전달하고 현재 요청의 입력만 보낸다. 사내 테스트 계정에서 출력 스키마와 스트림 완료 처리, 토큰 만료와 연결 해제, 요청별 전송 제어를 검증한다. 이 흐름의 토큰은 ChatGPT 대화 기록을 읽을 권한을 제공하지 않는다. [프리뷰 제약](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) · [권한 범위](https://developers.openai.com/siwc/quickstart#understand-scopes)
+- **설정 → 외부 GPT**에서 로그인과 연결 해제를 실행한다. 서버는 PKCE, 로그인 시작 세션과 일회용 쿠키, 서명과 nonce를 검증한 뒤 계정을 연결한다. 토큰을 원본·SQLite 백업과 분리해 보관하고 갱신 요청을 직렬화한다. 연결 계정의 모델을 선택하며, 미리보기 이후 모델이나 계정 연결이 바뀌면 새로 미리 봐야 한다. [로컬 앱 OAuth 흐름](https://developers.openai.com/siwc/token-sharing-open-source) · [계정별 모델과 호출](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
+- OAuth 호출은 `store: false`와 `stream: true`를 사용하고 `response.completed`의 결과만 적용한다. 시스템 지시는 `instructions`에 넣는다. 자료와 파생 문구의 현재 전송 권한을 확인하고 요청별 미리보기 동의를 받은 뒤 호출한다. 계정 연결은 ChatGPT 기존 대화의 읽기 권한을 부여하지 않는다. [프리뷰 제약](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) · [권한 범위](https://developers.openai.com/siwc/quickstart#understand-scopes)
