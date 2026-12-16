@@ -39,15 +39,17 @@ export type Template = { name: string; fields: Record<string, string>; limits: R
 export type Reusable = { id: number; title: string; channel: string; campaign_id: string; draft_id: string; fields: Record<string, string> };
 export type ContentIndex = { drafts: DraftItem[]; templates: Record<string, Template>; template_version: number; is_demo: boolean; reusable: Reusable[] };
 export type GenerationOptions = { facts: Fact[]; sources: Evidence[]; external: ExternalStatus;
-  external_source_ids: number[]; external_memo_allowed: boolean };
+  external_source_ids: number[]; external_memo_allowed: boolean; press_source_ids: number[] };
 export type GenerationProvider = 'local' | 'demo' | 'openai';
 export type GenerationRun = {
   id: string; draft_id: string | null; base_revision_id: number | null; purpose: 'draft' | 'question'; model: string;
   provider: GenerationProvider;
+  followup_questions: string[];
   external_payload_digest: string | null;
   external_messages?: { role: string; content: string }[];
   status: 'preview' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
-  context: { facts: { id: string; label: string; value: string; unit: string }[]; sources: Evidence[]; related: { channel: string; text: string } | null; question: string };
+  context: { facts: { id: string; label: string; value: string; unit: string }[]; sources: Evidence[]; related: { channel: string; text: string } | null; question: string;
+    conversation?: { question: string; answer: string }[] };
   result: { citations: number[]; questions: string[]; fields?: Record<string, string>; answer?: string } | null;
   error: string | null; applied_revision_id: number | null; elapsed_ms: number | null;
   usage: { input_tokens: number | null; output_tokens: number | null } | null;

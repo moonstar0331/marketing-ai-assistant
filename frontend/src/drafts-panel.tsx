@@ -65,7 +65,7 @@ export function DraftsPanel({ campaignId, request }: { campaignId: string; reque
           aria-controls="create-copy" onClick={() => setShowCreate(value => !value)}>{createOpen ? '닫기' : '새 문구'}</button>}
       </div>
       <form onSubmit={create} id="create-copy" className="form-row create-copy" hidden={!createOpen}>
-        <label>만들 문구<select name="channel" defaultValue={query.get('channel') ?? 'press'}>
+        <label>만들 문구<select name="channel" defaultValue={query.get('channel') ?? 'press_request'}>
           {Object.entries(index.templates).map(([key, item]) => <option key={key} value={key}>{item.name}</option>)}
         </select></label><button className="primary align-end" disabled={creating}>문구 만들기</button>
       </form>
@@ -231,6 +231,8 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
   }
 
   const design = detail.channel === 'press';
+  const pressRequest = detail.channel === 'press_request';
+  const hasWord = design || pressRequest;
   const approved = detail.state === 'reviewed' || detail.state === 'exported';
   const reuse = content.reusable.find(item => String(item.id) === reuseId);
   const reusable = content.reusable.filter(item => item.draft_id !== detail.id && Object.keys(item.fields).length);
@@ -239,6 +241,7 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
       <a className="back-link" href={campaignLink(campaignId, new URLSearchParams({ tab: 'content' }))}>← 문구 목록</a>
       <div className="section-heading"><h2>{template.name}</h2><span className="chip">{draftStates[detail.state]} · {detail.revision.version}차</span></div>
     </div>
+    {pressRequest && <p className="subtle">유관부서 참고자료를 바탕으로 언론보도 담당자에게 전달할 요청서를 작성합니다.</p>}
     <ViewSwitch label="문구 작업" views={editorViews} current={view} onChange={setView} />
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
@@ -247,16 +250,26 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
       <AdContextCard campaignId={campaignId} context={detail.ad_context} />
     </details>}
     <section className="task-panel" aria-labelledby="draft-editor-title" hidden={view !== 'write'}>
-      <h2 id="draft-editor-title">문구 편집</h2>
+      <h2 id="draft-editor-title">{pressRequest ? '요청서 편집' : '문구 편집'}</h2>
+      {pressRequest && <div className="actions">
+        <button className="primary" disabled={busy || ['title', 'lead', 'body'].every(key => edit.fields[key]?.trim())}
+          onClick={() => void action(async expected => {
+            accept(await request<DraftDetail>(`${path}/press-starter`, jsonRequest('POST', { expected_revision_id: expected })));
+            setStatus('비어 있는 항목에 원문 기반 기본안을 채웠습니다. 문구와 출처를 확인해 주세요.');
+          })}>원문으로 기본안 채우기</button>
+        <button className="ghost" onClick={() => setView('ai')}>AI에 초안 요청</button>
+      </div>}
       {detail.reuse_origin && <p><a href={campaignLink(detail.reuse_origin.campaign_id, new URLSearchParams({
         tab: 'content', draft: detail.reuse_origin.draft_id, revision: String(detail.reuse_origin.revision_id),
       }))}>재사용 출처 · {detail.reuse_origin.title} {detail.reuse_origin.version}차</a></p>}
       <div className="work-grid">
         <div>
           <fieldset className="form-stack selection-list" disabled={busy}>
-            <legend>문구 입력</legend>
+            <legend>{pressRequest ? '요청 정보와 본문' : '문구 입력'}</legend>
             {Object.entries(template.fields).map(([key, title]) => <label key={key}>{title}
               <textarea rows={key === 'body' || key === 'lead' ? 4 : 2} value={edit.fields[key] ?? ''} maxLength={5000}
+                placeholder={pressRequest ? ({ press_schedule: '희망 송출일과 전달할 사항', attachments: '첨부파일명이나 링크',
+                  asset_note: '최종 이미지 전달 예정일', closing: '판매처, 확인한 책임자 코멘트, 추가 참고사항' } as Record<string, string>)[key] : undefined}
                 onChange={event => setEdit(value => ({ ...value, fields: { ...value.fields, [key]: event.target.value } }))} />
               {edit.rules.limits[key] && <small>{[...(edit.fields[key] ?? '').normalize('NFC')].length} / {edit.rules.limits[key]}자 · 공백과 문장부호 포함</small>}
             </label>)}
@@ -317,8 +330,8 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
       <h3>파일 저장과 복사</h3>
       {!approved && <p className="subtle">검토 완료로 표시하면 문구를 복사하거나 내려받을 수 있습니다.</p>}
       <div className="actions">
-        {design && <button className="primary" disabled={busy || !approved} onClick={() => void exportFile('docx')}>Word 다운로드</button>}
-        <button className={design ? undefined : 'primary'} disabled={busy || !approved} onClick={() => void exportFile('txt', true)}>문구 복사</button>
+        {hasWord && <button className="primary" disabled={busy || !approved} onClick={() => void exportFile('docx')}>{pressRequest ? '보도자료 요청서 Word 다운로드' : 'Word 다운로드'}</button>}
+        <button className={hasWord ? undefined : 'primary'} disabled={busy || !approved} onClick={() => void exportFile('txt', true)}>문구 복사</button>
         <button disabled={busy || !approved} onClick={() => void exportFile('txt')}>텍스트 다운로드</button>
         <button disabled={busy || !approved} onClick={() => void exportFile('md')}>Markdown 다운로드</button>
       </div>
@@ -366,7 +379,7 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
           </>}
         </form>
       </details>}
-      <details className="spaced"><summary>실제 게시 결과 기록</summary>
+      {!pressRequest && <details className="spaced"><summary>실제 게시 결과 기록</summary>
         <form className="form-stack" onSubmit={recordPublication}>
           <label>결과<select name="outcome"><option value="posted">게시 완료</option><option value="failed">게시 실패</option></select></label>
           <label>게시 링크<input type="url" name="url" maxLength={2000} /></label>
@@ -378,7 +391,7 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
           {item.outcome === 'posted' ? '게시 완료' : '게시 실패'} · {new Date(item.occurred_at).toLocaleString()} · {item.note}
           {item.publication_url && <p><a href={item.publication_url} target="_blank" rel="noreferrer">게시 링크</a></p>}
         </li>)}</ul>
-      </details>
+      </details>}
     </section>
   </>;
 }

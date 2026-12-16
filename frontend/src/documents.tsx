@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { campaignApi, errorMessage, jsonRequest, type DocumentSummary, type IndexStatus, type RequestApi, type Version } from './api';
+import { campaignApi, campaignLink, errorMessage, jsonRequest, type DocumentSummary, type IndexStatus, type RequestApi, type Version } from './api';
 import { SourceViewer } from './source-viewer';
 
 type ImportOutcome = { filename: string; error?: string; duplicate?: boolean; version?: Version };
@@ -118,7 +118,7 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
             </select></label>
           </details>}
           <form className="form-stack" onSubmit={importFiles}>
-            <label>파일 선택<input aria-label="파일 선택" required name="files" type="file" multiple={!target} accept=".pdf,.png,.jpg,.jpeg,.docx,.md,.txt" /></label>
+            <label>파일 선택<input aria-label="파일 선택" required name="files" type="file" multiple={!target} accept=".pdf,.png,.jpg,.jpeg,.docx,.xlsx,.md,.txt" /></label>
             <button className="primary" disabled={uploading}>파일 등록</button>
           </form>
           <details className="spaced">
@@ -136,7 +136,10 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
           </ul>}
         </section>
         <section aria-labelledby="document-list-title">
-          <h2 id="document-list-title">등록한 자료</h2>
+          <div className="section-heading"><h2 id="document-list-title">등록한 자료</h2>
+            {documents.some(document => document.versions.some(version => version.active && version.approved)) &&
+              <a className="button" href={campaignLink(campaignId, new URLSearchParams({ tab: 'content', channel: 'press_request' }))}>보도자료 요청서 작성</a>}
+          </div>
           {loading ? <p role="status">등록 자료를 불러오는 중입니다.</p> : documents.length === 0 && <p>등록된 자료가 없습니다.</p>}
           {documents.map(document => (
             <div className="document-entry" key={document.id}>

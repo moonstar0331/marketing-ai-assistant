@@ -84,7 +84,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
         if request.method == "POST" and request.url.path.startswith("/api/campaigns/") and request.url.path.endswith("/documents"):
             length = request.headers.get("content-length", "")
             if not length.isascii() or not length.isdecimal() or len(length) > 10 or int(length) > MAX_REQUEST_BYTES:
-                return JSONResponse({"detail": "한 번에 최대 100MB까지 등록할 수 있습니다."}, status_code=413)
+                return JSONResponse({"detail": "한 번에 최대 260MiB까지 등록할 수 있습니다."}, status_code=413)
         if request.method == "POST" and request.url.path.startswith("/api/campaigns/") and request.url.path.endswith("/ads/files"):
             length = request.headers.get("content-length", "")
             if not length.isascii() or not length.isdecimal() or len(length) > 10 or int(length) > MAX_AD_FILE_BYTES + 1024 * 1024:

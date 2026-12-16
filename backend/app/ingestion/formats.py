@@ -7,16 +7,22 @@ from typing import BinaryIO
 from zipfile import BadZipFile, ZipFile
 
 import pypdfium2
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 MAX_FILE_BYTES = 24 * 1024 * 1024
-MAX_REQUEST_BYTES = 100 * 1024 * 1024
+MAX_PDF_BYTES = 220 * 1024 * 1024
+MAX_REQUEST_BYTES = 260 * 1024 * 1024
 MAX_TEXT_BYTES = 2 * 1024 * 1024
 MAX_PAGES = 200
 MAX_IMAGE_PIXELS = 20_000_000
 MAX_RENDER_PIXELS = 12_000_000
 PDF_LOCK = threading.Lock()
-EXTENSIONS = {".pdf": "pdf", ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".docx": "docx", ".md": "markdown", ".txt": "text"}
+MAX_SHEETS = 30
+MAX_SHEET_ROWS = 1000
+MAX_SHEET_COLUMNS = 40
+EXTENSIONS = {".pdf": "pdf", ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".docx": "docx", ".xlsx": "xlsx", ".md": "markdown", ".txt": "text"}
 
 
 def filename_of(name: str) -> str:
@@ -45,12 +51,13 @@ def text_content(stream: BinaryIO) -> str:
 def inspect(stream: BinaryIO, filename: str) -> tuple[str, int]:
     expected = EXTENSIONS.get(Path(filename).suffix.lower())
     if expected is None:
-        raise ValueError("PDF, PNG, JPEG, DOCX, Markdown 또는 TXT 파일을 선택해 주세요.")
+        raise ValueError("PDF, PNG, JPEG, DOCX, XLSX, Markdown 또는 TXT 파일을 선택해 주세요.")
     stream.seek(0, 2)
     size = stream.tell()
     stream.seek(0)
-    if not 0 < size <= MAX_FILE_BYTES:
-        raise ValueError("빈 파일은 등록할 수 없으며 파일당 최대 크기는 24MB입니다.")
+    limit = MAX_PDF_BYTES if expected == "pdf" else MAX_FILE_BYTES
+    if not 0 < size <= limit:
+        raise ValueError(f"빈 파일은 등록할 수 없으며 파일당 최대 크기는 {limit // (1024 * 1024)}MiB입니다.")
     try:
         if expected == "pdf":
             if not stream.read(1024).lstrip().startswith(b"%PDF-"):
@@ -66,17 +73,27 @@ def inspect(stream: BinaryIO, filename: str) -> tuple[str, int]:
                 if image.format.lower() != expected or image.width * image.height > MAX_IMAGE_PIXELS:
                     raise ValueError("이미지 형식이 확장자와 다르거나 해상도 제한을 초과했습니다.")
                 image.verify()
-        elif expected == "docx":
+        elif expected in {"docx", "xlsx"}:
             with ZipFile(stream) as archive:
                 entries = archive.infolist()
                 names = {entry.filename for entry in entries}
-                if not {"[Content_Types].xml", "word/document.xml"} <= names or any(entry.flag_bits & 1 for entry in entries):
-                    raise ValueError("읽을 수 있는 DOCX 파일을 선택해 주세요.")
+                document = "word/document.xml" if expected == "docx" else "xl/workbook.xml"
+                if not {"[Content_Types].xml", document} <= names or any(entry.flag_bits & 1 for entry in entries):
+                    raise ValueError(f"읽을 수 있는 {expected.upper()} 파일을 선택해 주세요.")
                 if len(entries) > 3000 or sum(entry.file_size for entry in entries) > 96 * 1024 * 1024:
-                    raise ValueError("DOCX의 압축 해제 크기가 제한을 초과했습니다.")
+                    raise ValueError(f"{expected.upper()}의 압축 해제 크기가 제한을 초과했습니다.")
+            if expected == "xlsx":
+                stream.seek(0)
+                with closing(load_workbook(stream, read_only=True, data_only=True, keep_links=False)) as book:
+                    sheets = book.worksheets
+                    if not 0 < len(sheets) <= MAX_SHEETS:
+                        raise ValueError("XLSX는 1~30개 시트를 등록할 수 있습니다.")
+                    if any((sheet.max_row or 0) > MAX_SHEET_ROWS or (sheet.max_column or 0) > MAX_SHEET_COLUMNS for sheet in sheets):
+                        raise ValueError("XLSX의 각 시트는 1,000행, 40열까지 등록할 수 있습니다.")
+                    return expected, len(sheets)
         else:
             text_content(stream)
-    except (pypdfium2.PdfiumError, BadZipFile, UnidentifiedImageError, Image.DecompressionBombError, OSError) as error:
+    except (pypdfium2.PdfiumError, BadZipFile, InvalidFileException, KeyError, UnidentifiedImageError, Image.DecompressionBombError, OSError) as error:
         raise ValueError("파일을 열 수 없거나 암호가 걸려 있습니다.") from error
     finally:
         if not stream.closed:

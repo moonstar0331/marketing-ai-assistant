@@ -7,6 +7,7 @@ from pathlib import Path
 
 from docx import Document
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 from app.api.sessions import Sessions
 from app.config import Settings
@@ -62,6 +63,76 @@ class EditorialTests(unittest.TestCase):
         suggestions = self.client.get("/api/workspace").json()["suggestions"]
         self.assertEqual([(item["campaign_id"], item["tab"], item["title"]) for item in suggestions],
                          [(campaign["id"], "documents", "교재 자료 등록")])
+
+    def test_press_request_uses_bibliographic_cells_without_confirming_the_fact_table(self):
+        campaign = self.write("POST", "/api/campaigns", {"book_title": "해봄 과학", "edition": "초판", "title": "신간 출간"}, code=201)
+        path = f"/api/campaigns/{campaign['id']}"
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "서지 정보"
+        sheet.append(["번호", "항목", "세부항목", "기입란"])
+        sheet.append([1, "기본정보", "도서명", "해봄 과학"])
+        sheet.append([None, None, "출간예정일", "2027.01.10"])
+        sheet.append([None, "출판사 리뷰", None, "개념 확인 문제 80문항 수록"])
+        source = io.BytesIO()
+        workbook.save(source)
+        upload = self.client.post(path + "/documents", files={"files": ("서지.xlsx", source.getvalue())}, headers=self.headers)
+        self.assertEqual(upload.status_code, 200, upload.text)
+        version = upload.json()[0]["version"]["id"]
+        for _ in range(120):
+            current = self.client.get(path + "/documents").json()[0]["versions"][0]
+            if current["status"] == "completed":
+                break
+            time.sleep(.05)
+        else:
+            self.fail(f"서지 자료의 처리가 끝나지 않았습니다. {current['status']}")
+        self.assertEqual(self.client.get(path + "/generation/options").json()["press_source_ids"], [])
+        self.write("PATCH", path + f"/versions/{version}", {"approved": True})
+        options = self.client.get(path + "/generation/options").json()
+        self.assertFalse(any(item["confirmed"] for item in options["facts"]))
+        title = next(item for item in options["sources"] if item["text"] == "해봄 과학")
+        self.assertEqual((title["locator"]["sheet"], title["locator"]["cell"]), ("서지 정보", "D2"))
+        self.assertIn(title["revision_id"], options["press_source_ids"])
+
+        draft = self.write("POST", path + "/content", {"channel": "press_request"}, code=201)
+        self.assertEqual(self.write("POST", path + "/generation", {"purpose": "draft", "provider": "local", "draft_id": draft["id"],
+                                "source_ids": options["press_source_ids"]}, code=201)["context"]["fields"],
+                         {"title": "헤드라인", "lead": "리드문", "body": "본문"})
+        item_url = path + "/content/" + draft["id"]
+        fields = {**draft["revision"]["fields"], "department": "마케팅팀", "contact": "담당자", "press_schedule": "1월 18일",
+                  "title": "해봄 과학 출간", "lead": "해봄 과학을 출간합니다.", "body": "80문항 수록"}
+        save = {"expected_revision_id": draft["current_revision_id"], "fields": fields, "rules": draft["revision"]["rules"],
+                "citations": [title["revision_id"]], "reason": "원문 대조"}
+        saved = self.write("PUT", item_url, save)
+        self.assertTrue(any("80문항" in error for error in saved["validation"]["errors"]))
+        saved = self.write("PUT", item_url, {**save, "expected_revision_id": saved["current_revision_id"], "citations": options["press_source_ids"]})
+        self.assertFalse(saved["validation"]["errors"])
+        incomplete = self.write("PUT", item_url, {**save, "expected_revision_id": saved["current_revision_id"],
+                                "fields": {**fields, "lead": ""}, "citations": []})
+        completed = self.write("POST", item_url + "/press-starter", {"expected_revision_id": incomplete["current_revision_id"]})
+        self.assertEqual(completed["revision"]["fields"]["body"], fields["body"])
+        self.assertEqual(completed["revision"]["fields"]["press_schedule"], fields["press_schedule"])
+        self.assertIn("해봄 과학", completed["revision"]["fields"]["lead"])
+        self.assertFalse(completed["validation"]["errors"])
+        self.write("PATCH", path + f"/versions/{version}", {"approved": False})
+        self.assertTrue(self.client.get(item_url).json()["validation"]["errors"])
+
+    def test_followup_uses_previous_answer_and_current_sources_in_the_same_campaign(self):
+        path, _ = self.demo()
+        chosen = [self.confirm(path, "items", "120")]
+        prefix, first = self.generate(path, None, chosen, question="교재에 몇 문항이 있나요?")
+        suggestion = next(item for item in first["followup_questions"] if "수록 문항" in item)
+        self.assertEqual(self.client.get(prefix).json()["result"], first["result"])
+        data = {"purpose": "question", "provider": "demo", "question": suggestion, "previous_request_id": first["id"]}
+        other, _ = self.demo()
+        self.write("POST", other + "/generation", data, code=404)
+        self.write("POST", path + "/generation", {**data, "provider": "openai"}, code=409)
+        preview = self.write("POST", path + "/generation", data, code=201)
+        self.assertEqual(preview["context"]["conversation"][0]["question"], first["context"]["question"])
+        self.assertIn("120문항", preview["context"]["conversation"][0]["answer"])
+        self.assertEqual([source["revision_id"] for source in preview["context"]["sources"]], first["result"]["citations"])
+        self.write("PATCH", path + f"/versions/{chosen[0]['source']['version_id']}", {"approved": False})
+        self.write("POST", path + f"/generation/{preview['id']}/start", code=409)
 
     def demo(self):
         campaign = self.write("POST", "/api/demo", code=201)
@@ -122,20 +193,28 @@ class EditorialTests(unittest.TestCase):
             self.assertEqual(set(revision["fields"]), set(CHANNELS[channel].fields))
             field = next(iter(revision["fields"]))
             revision["fields"][field] = "검토 문구 " + revision["fields"][field] if channel != "banner15" else "핵심 문항 안내"
+            if channel == "press_request":
+                revision["fields"]["contact"] = "담당자"
             item_url = path + "/content/" + draft["id"]
             draft = self.write("PUT", item_url, {"expected_revision_id": revision["id"], "fields": revision["fields"],
                                "rules": revision["rules"], "citations": revision["citations"], "reason": "문구 수정"})
             expected = {"expected_revision_id": draft["current_revision_id"]}
             self.write("POST", item_url + "/review", {**expected, "state": "reviewed", "note": "원문 대조", "review_on": "2026-03-03"})
-            for kind in (["docx", "txt"] if channel == "press" else ["md"]):
+            for kind in (["docx", "txt"] if channel in {"press", "press_request"} else ["md"]):
                 exported = self.client.post(item_url + "/export", headers=self.headers, json={**expected, "format": kind})
                 self.assertEqual(exported.status_code, 200, exported.text if exported.status_code != 200 else "")
                 self.assertIn("attachment", exported.headers["Content-Disposition"])
                 if kind == "docx":
                     document = Document(io.BytesIO(exported.content))
                     self.assertAlmostEqual(document.sections[0].page_width.mm, 210, places=1)
-                    self.assertIn("리드", [paragraph.text for paragraph in document.paragraphs])
-                    self.assertIn("본문", [paragraph.text for paragraph in document.paragraphs])
+                    paragraphs = [paragraph.text for paragraph in document.paragraphs]
+                    if channel == "press_request":
+                        self.assertEqual(document.tables[0].cell(0, 0).text, "언론 보도자료 요청서")
+                        self.assertIn("[리드문]", paragraphs)
+                        self.assertIn("[본문]", paragraphs)
+                    else:
+                        self.assertIn("리드", paragraphs)
+                        self.assertIn("본문", paragraphs)
             if channel == "press":
                 press = draft
                 home = self.client.get("/api/workspace?today=2026-03-03").json()

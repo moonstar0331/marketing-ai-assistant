@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type FormEvent } from 'react';
-import { campaignApi, errorMessage, jsonRequest, type RequestApi } from './api';
+import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import { evidenceLink, type ContentIndex, type DraftDetail, type GenerationOptions, type GenerationProvider, type GenerationRun } from './editorial-types';
 import { sourceLabel } from './source-viewer';
 
@@ -15,15 +15,36 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [question, setQuestion] = useState('');
+  const [continuation, setContinuation] = useState<GenerationRun>();
+  const [linkedRun, setLinkedRun] = useState<GenerationRun>();
   const [provider, setProvider] = useState<GenerationProvider>(content.is_demo ? 'demo' : 'local');
   const [consent, setConsent] = useState('');
   const path = `${campaignApi(campaignId)}/generation`;
   const draftId = draft?.id ?? null;
-  const run = runs.find(item => item.id === chosen) ?? runs[0];
+  const run = runs.find(item => item.id === chosen) ?? (chosen ? linkedRun : linkedRun ?? runs[0]);
   const pending = runs.some(item => item.status === 'queued' || item.status === 'running');
   const from = new URLSearchParams(window.location.search).get('from') ?? '';
+  const linkedId = draft ? null : new URLSearchParams(window.location.search).get('followup');
+  const suggested = new URLSearchParams(window.location.search).get('suggestion');
 
-  useEffect(() => { if (selectedQuestion) setQuestion(selectedQuestion); }, [selectedQuestion]);
+  useEffect(() => {
+    if (selectedQuestion) {
+      setQuestion(selectedQuestion);
+      setContinuation(undefined);
+    }
+  }, [selectedQuestion]);
+
+  useEffect(() => {
+    if (!linkedId) return;
+    let alive = true;
+    void request<GenerationRun>(`${path}/${encodeURIComponent(linkedId)}`).then(item => {
+      if (!alive || item.status !== 'succeeded') return;
+      setLinkedRun(item);
+      setContinuation(item);
+      if (suggested !== null) setQuestion(item.followup_questions[Number(suggested)] ?? '');
+    }).catch(error => { if (alive) setError(errorMessage(error)); });
+    return () => { alive = false; };
+  }, [linkedId, path, request, suggested]);
 
   useEffect(() => {
     void request<GenerationOptions>(`${path}/options`).then(setOptions).catch(error => setError(errorMessage(error)));
@@ -58,6 +79,7 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
         question: data.get('question') ?? '', candidate_ids: data.getAll('facts'),
         source_ids: data.getAll('sources').map(Number), related_revision_id: Number(data.get('related')) || null,
         include_memo: data.has('external_memo'),
+        previous_request_id: continuation?.id ?? null,
       })));
     } catch (error) { setError(errorMessage(error)); }
     finally { setBusy(false); }
@@ -90,25 +112,37 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
   }
 
   const external = provider === 'openai';
+  const pressRequest = draft?.channel === 'press_request';
+  const recommended = new Set(pressRequest && !external ? options?.press_source_ids : []);
   const approved = new Set(options?.external_source_ids);
   const facts = options?.facts.filter(fact => fact.confirmed && (!external || approved.has(fact.confirmed.source.revision_id))) ?? [];
   const sources = options?.sources.filter(item => !external || approved.has(item.revision_id)) ?? [];
+  if (pressRequest) sources.sort((first, second) => Number(recommended.has(second.revision_id)) - Number(recommended.has(first.revision_id)));
   const related = content.drafts.filter(item => item.id !== draftId && (!external || item.external_allowed));
   const externalPreview = run?.provider === 'openai' && run.status === 'preview';
   return <section className="spaced-section" aria-labelledby={draft ? 'generation-title' : 'follow-up-title'}>
-    <h2 id={draft ? 'generation-title' : 'follow-up-title'}>{draft ? 'AI 초안 제안' : '자료로 후속 질문'}</h2>
+    <h2 id={draft ? 'generation-title' : 'follow-up-title'}>{pressRequest ? '참고자료로 요청서 초안 만들기' : draft ? 'AI 초안 제안' : '자료로 후속 질문'}</h2>
+    {pressRequest && <p className="subtle">AI가 헤드라인·리드문·본문을 제안합니다. 요청 부서, 보도 희망일, 이미지 일정과 마무리는 직접 작성하세요.</p>}
+    {pressRequest && options && options.sources.length === 0 && <p>먼저 <a href={campaignLink(campaignId)}>교재 자료</a>에서 PDF나 서지 엑셀을 올리고 <strong>근거로 사용</strong>을 누르세요.</p>}
     <form className="form-stack" onSubmit={preview}>
       <label>실행 방식<select name="provider" value={provider} onChange={event => {
         setProvider(event.target.value as GenerationProvider);
         setConsent('');
+        if (event.target.value === 'openai' && continuation) {
+          setContinuation(undefined);
+          setQuestion('');
+        }
       }}>
         {content.is_demo && <option value="demo">가상 교재 데모</option>}<option value="local">PC 로컬 모델</option>
         {options?.external.available && <option value="openai">외부 GPT</option>}
       </select></label>
       {external && <p className="subtle">전송을 허용한 자료만 아래에 표시합니다. 미리보기에서 질문과 발췌, 참고 문구를 확인한 뒤 전송할 수 있습니다.</p>}
-      <label>{draft ? '작성 방향' : '질문'}<textarea required={!draft} name="question" rows={2} maxLength={500}
+      {continuation && <div className="actions"><span>이전 질문과 답변을 함께 사용합니다.</span>
+        <button type="button" className="ghost" onClick={() => setContinuation(undefined)}>이전 대화 빼기</button>
+      </div>}
+      <label>{draft ? '작성 방향' : '질문'}<textarea id={draft ? undefined : 'follow-up-input'} required={!draft} name="question" rows={2} maxLength={500}
         value={question} onChange={event => setQuestion(event.target.value)} /></label>
-      <Fragment key={provider}>
+      <Fragment key={`${provider}:${continuation?.id ?? ''}`}>
       <label>참고 산출물<select name="related" defaultValue={external ? '' : from}>
         <option value="">선택 안 함</option>
         {related.map(item => <option key={item.id} value={item.current_revision_id}>
@@ -117,12 +151,13 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
       </select></label>
       <fieldset className="selection-list"><legend>사용할 확인 사실</legend>
         {facts.length ? facts.map(item => <label className="check" key={item.confirmed!.id}>
-          <input type="checkbox" name="facts" value={item.confirmed!.id} defaultChecked={!external} />{item.label} · {item.confirmed!.value}{item.confirmed!.unit}
+          <input type="checkbox" name="facts" value={item.confirmed!.id} defaultChecked={!external && !pressRequest && !continuation} />{item.label} · {item.confirmed!.value}{item.confirmed!.unit}
         </label>) : <p className="subtle">사실표에서 확인한 항목이 여기에 표시됩니다.</p>}
       </fieldset>
-      <details><summary>추가 원문 발췌 선택</summary><fieldset className="selection-list">
+      <details><summary>{pressRequest ? `원문 발췌 선택${recommended.size ? ` · 추천 ${recommended.size}개` : ''}` : '추가 원문 발췌 선택'}</summary><fieldset className="selection-list">
         {sources.map(item => <label key={item.revision_id} className="check">
-          <input type="checkbox" name="sources" value={item.revision_id} />{item.filename} · {sourceLabel(item.locator)} · {item.text.slice(0, 110)}
+          <input type="checkbox" name="sources" value={item.revision_id} defaultChecked={recommended.has(item.revision_id)} />
+          {item.filename} · {sourceLabel(item.locator)} · {item.text.slice(0, 110)}
         </label>)}
         {sources.length === 0 && <p>{external ? '교재 자료에서 사용할 발췌를 열고 GPT 전송 권한을 확인하세요.' : '교재 자료에서 검색 승인한 원문이 표시됩니다.'}</p>}
       </fieldset></details>
@@ -130,14 +165,15 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
         <input type="checkbox" name="external_memo" /> 전송을 허용한 캠페인 메모 포함
       </label>}
       </Fragment>
-      <button disabled={busy || pending || !options}>모델 입력 미리보기</button>
+      <button disabled={busy || pending || !options || (pressRequest && sources.length === 0)}>모델 입력 미리보기</button>
     </form>
     {error && <p className="error-text" role="alert">{error}</p>}
-    {runs.length > 1 && <label className="spaced">요청 기록<select value={run?.id ?? ''} onChange={event => {
+    {(runs.length > 1 || (linkedRun && runs.length > 0)) && <label className="spaced">요청 기록<select value={run?.id ?? ''} onChange={event => {
       setChosen(event.target.value);
       setConsent('');
     }}>
-      {runs.map(item => <option key={item.id} value={item.id}>{statuses[item.status]} · {item.model} · {item.applied_revision_id ? '적용됨' : item.context.question || '초안'}</option>)}
+      {[...(linkedRun && !runs.some(item => item.id === linkedRun.id) ? [linkedRun] : []), ...runs].map(item =>
+        <option key={item.id} value={item.id}>{statuses[item.status]} · {item.model} · {item.applied_revision_id ? '적용됨' : item.context.question || '초안'}</option>)}
     </select></label>}
     {run && <div className="generation-result">
       <h3>{statuses[run.status]}</h3>
@@ -162,6 +198,9 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
           <a href={evidenceLink(item)}>{item.filename} · {sourceLabel(item.locator)}</a><p className="preserve">{item.text}</p>
         </div>)}
         {run.context.related && <p className="preserve">참고 {run.context.related.channel} · {run.context.related.text}</p>}
+        {run.context.conversation?.map((turn, index) => <div className="evidence-choice" key={index}>
+          {turn.question && <p>이전 질문 · {turn.question}</p>}<p>이전 응답 · {turn.answer}</p>
+        </div>)}
       </details>}
       {run.error && <p className="error-text" role="alert">{run.error}
         {run.error.includes('Ollama') && <> <a href="/settings#model-title">AI 연결 설정</a></>}
@@ -182,6 +221,18 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
         return source ? <p key={id}><a href={evidenceLink(source)}>{source.filename} · {sourceLabel(source.locator)}</a></p> : null;
       })}
       {run.result?.questions.map((question, index) => <p key={index}>확인 질문 · {question}</p>)}
+      {run.followup_questions.length > 0 && <div className="spaced">
+        <h4>추천 후속 질문</h4>
+        <ul className="plain-list">{run.followup_questions.map((prompt, index) => <li key={prompt}>
+          {draft ? <a href={`${campaignLink(campaignId, new URLSearchParams({ tab: 'facts', followup: run.id, suggestion: String(index) }))}#follow-up-title`}>
+            {prompt}</a> : <button type="button" className="link-button" onClick={() => {
+              if (provider === 'openai') setProvider('local');
+              setContinuation(run);
+              setQuestion(prompt);
+              document.getElementById('follow-up-input')?.focus();
+            }}>{prompt}</button>}
+        </li>)}</ul>
+      </div>}
       {run.result?.fields && !run.applied_revision_id && <button disabled={busy || draft?.current_revision_id !== run.base_revision_id} onClick={() => void apply()}>제안을 편집본에 적용</button>}
       {run.applied_revision_id && <p role="status">편집본에 적용했습니다.</p>}
     </div>}

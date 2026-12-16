@@ -12,8 +12,9 @@ from app.db.catalog import now
 from app.db.database import connection, transaction
 from app.db.documents import Conflict
 from app.ads.links import draft_ad_context
-from app.services.channels import CHANNELS, DEFAULT_BLOCKED, TEMPLATE_VERSION, validate_fields
+from app.services.channels import CHANNELS, DEFAULT_BLOCKED, PRESS_COPY_FIELDS, PRESS_REQUEST, TEMPLATE_VERSION, validate_fields
 from app.services.facts import Facts, active_evidence
+from app.services.press_requests import press_starter, recommended_press_sources
 
 
 def _loads_revision(row) -> dict:
@@ -97,11 +98,12 @@ class Drafts:
             raise Conflict("다른 화면에서 먼저 편집했습니다. 작성 중인 내용을 복사한 뒤 최신 버전을 열어 주세요.")
 
     def _check(self, db: Connection, draft, revision: dict) -> dict:
-        eligible = {source["revision_id"] for source in active_evidence(db, draft["campaign_id"])}
+        eligible = {source["revision_id"]: source["text"] for source in active_evidence(db, draft["campaign_id"])}
         facts = [dict(item["confirmed"], field=item["field"]) for item in self.facts.table(draft["campaign_id"], db)
                  if item["confirmed"] and item["confirmed"]["source"]["revision_id"] in revision["citations"]]
-        result = validate_fields(draft["channel"], revision["fields"], revision["rules"], facts, revision["citations"])
-        if set(revision["citations"]) - eligible:
+        cited_text = tuple(eligible[key] for key in revision["citations"] if key in eligible) if draft["channel"] == PRESS_REQUEST else ()
+        result = validate_fields(draft["channel"], revision["fields"], revision["rules"], facts, revision["citations"], cited_text=cited_text)
+        if set(revision["citations"]) - eligible.keys():
             result["errors"].append("보정되거나 검색 범위에서 제외된 근거가 있습니다. 최신 근거를 선택해 주세요.")
         return result
 
@@ -148,6 +150,26 @@ class Drafts:
                         f"{selected['version']}차 편집본 복원", selected["reused_from"], previous_revision=selected["id"])
         return self.detail(campaign_id, draft_id)
 
+    def start_press_request(self, campaign_id, draft_id, expected):
+        with transaction(self.database) as db:
+            draft = self.get_row(db, campaign_id, draft_id)
+            self.require_current(draft, expected)
+            if draft["channel"] != PRESS_REQUEST:
+                raise Conflict("보도자료 요청서에서 기본안을 만들 수 있습니다.")
+            current = self.revision(db, draft_id, expected)
+            available = active_evidence(db, campaign_id)
+            recommended = recommended_press_sources(available)
+            if not recommended:
+                raise Conflict("교재 자료에서 도서명과 교재 구성이 담긴 파일을 등록하고 근거로 사용해 주세요.")
+            sources = {item["revision_id"]: item for item in available}
+            selected = [sources[key] for key in recommended]
+            fields = current["fields"]
+            populated = {key: value for key, value in press_starter(selected[0]["book_title"], selected).items() if not fields[key].strip() and value}
+            if populated:
+                citations = list(dict.fromkeys([*current["citations"], *recommended]))
+                self.append(db, draft, {**fields, **populated}, current["rules"], citations, "참고자료로 요청서 기본안 채우기", current["reused_from"])
+        return self.detail(campaign_id, draft_id)
+
     def review(self, campaign_id, draft_id, expected, state, note, review_on):
         with transaction(self.database) as db:
             draft = self.get_row(db, campaign_id, draft_id)
@@ -167,7 +189,8 @@ class Drafts:
                WHERE d.state IN ('reviewed', 'exported')
                AND c.edition_id = (SELECT edition_id FROM campaigns WHERE id = ?) ORDER BY r.id DESC""", (campaign_id,),
         )
-        return [{**dict(row), "fields": {key: text for key, text in json.loads(row["fields"]).items() if text and key != "link"}}
+        return [{**dict(row), "fields": {key: text for key, text in json.loads(row["fields"]).items()
+                                        if text and key != "link" and (row["channel"] != PRESS_REQUEST or key in PRESS_COPY_FIELDS)}}
                 for row in rows]
 
     def reuse(self, campaign_id, draft_id, expected, source_id, source_field, target_field):
@@ -201,15 +224,52 @@ class Drafts:
             revision = self.revision(db, draft_id, expected)
             if draft["state"] not in {"reviewed", "exported"} or self._check(db, draft, revision)["errors"]:
                 raise Conflict("현재 편집본을 검토 완료로 표시한 뒤 내보내 주세요.")
-            if kind == "docx" and draft["channel"] != "press":
-                raise Conflict("Word 내보내기는 보도자료에서 사용할 수 있습니다.")
+            if kind == "docx" and draft["channel"] not in {"press", PRESS_REQUEST}:
+                raise Conflict("Word 내보내기는 보도자료 요청서와 보도자료에서 사용할 수 있습니다.")
             sections = [(label, revision["fields"][key]) for key, label in CHANNELS[draft["channel"]].fields.items() if revision["fields"][key]]
-            document = _render_export(sections, kind)
+            document = _render_export(sections, kind, channel=draft["channel"], fields=revision["fields"])
             db.execute("UPDATE drafts SET state = 'exported', exported_at = ? WHERE id = ?", (now(), draft_id))
         return document
 
 
-def _render_export(sections: list[tuple[str, str]], kind: str) -> bytes:
+def _request_layout(document, fields: dict[str, str]) -> None:
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+
+    template = CHANNELS[PRESS_REQUEST]
+    section = document.sections[0]
+    section.left_margin = section.right_margin = section.top_margin = section.bottom_margin = Mm(25.4)
+    table = document.add_table(rows=4, cols=4)
+    table.style = "Table Grid"
+    table.autofit = False
+    for column, width in zip(table.columns, (36, 48, 25, 50)):
+        column.width = Mm(width)
+        for cell in column.cells:
+            cell.width = column.width
+
+    title = table.cell(0, 0).merge(table.cell(0, 3)).paragraphs[0]
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    run = title.add_run("언론 보도자료 요청서")
+    run.bold, run.font.size = True, Pt(16)
+    for row, labels in ((1, ("department", "contact")), (2, ("press_schedule",)), (3, ("attachments",))):
+        if len(labels) == 1:
+            table.cell(row, 1).merge(table.cell(row, 3))
+        for index, key in enumerate(labels):
+            label = table.cell(row, index * 2)
+            label.paragraphs[0].add_run(template.fields[key]).bold = True
+            shading = OxmlElement("w:shd")
+            shading.set(qn("w:fill"), "F2F2F2")
+            label._tc.get_or_add_tcPr().append(shading)
+            table.cell(row, index * 2 + 1).text = fields[key]
+    for key in ("title", "lead", "body", "closing"):
+        document.add_heading(f"[{template.fields[key]}]", level=1)
+        for line in fields[key].splitlines() or [""]:
+            document.add_paragraph(line)
+        if key == "title" and fields["asset_note"]:
+            document.add_paragraph(fields["asset_note"])
+
+
+def _render_export(sections: list[tuple[str, str]], kind: str, *, channel: str, fields: dict[str, str]) -> bytes:
     if kind != "docx":
         if kind == "md":
             return "\n\n".join(f"## {label}\n\n{text}" for label, text in sections).encode()
@@ -222,13 +282,16 @@ def _render_export(sections: list[tuple[str, str]], kind: str) -> bytes:
     style.font.name = "맑은 고딕"
     style.font.size = Pt(11)
     style.element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), "맑은 고딕")
-    for label, text in sections:
-        if label == "제목":
-            document.add_heading(text, 0)
-        else:
-            document.add_heading(label, level=1)
-            for paragraph in text.splitlines():
-                document.add_paragraph(paragraph)
+    if channel == PRESS_REQUEST:
+        _request_layout(document, fields)
+    else:
+        for label, text in sections:
+            if label == "제목":
+                document.add_heading(text, 0)
+            else:
+                document.add_heading(label, level=1)
+                for paragraph in text.splitlines():
+                    document.add_paragraph(paragraph)
     dest = io.BytesIO()
     document.save(dest)
     return dest.getvalue()

@@ -5,6 +5,8 @@ from urllib.parse import urlsplit
 
 TEMPLATE_VERSION = 1
 DEFAULT_BLOCKED = ["무조건 합격", "100% 보장"]
+PRESS_REQUEST = "press_request"
+PRESS_COPY_FIELDS = ("title", "lead", "body")
 
 
 @dataclass(frozen=True)
@@ -16,6 +18,11 @@ class Channel:
 
 
 CHANNELS = {
+    PRESS_REQUEST: Channel("보도자료 요청서", {
+        "department": "부서명(본부/팀)", "contact": "담당자", "press_schedule": "보도 희망일 및 당부사항",
+        "attachments": "첨부파일", "title": "헤드라인", "asset_note": "이미지 전달 메모",
+        "lead": "리드문", "body": "본문", "closing": "마무리",
+    }, {}, ("press_schedule", "attachments", "asset_note", "closing")),
     "press": Channel("보도자료", {"title": "제목", "lead": "리드", "body": "본문"}, {}),
     "banner15": Channel("배너 15자", {"copy": "배너 문구"}, {"copy": 15}),
     "banner21": Channel("배너 21자", {"copy": "배너 문구"}, {"copy": 21}),
@@ -55,10 +62,13 @@ def format_number(number: str, unit: str) -> str:
     return f"{number}{unit}"
 
 
-def validate_fields(channel: str, fields: dict[str, str], rules: dict, facts: list[dict], citations: list[int]) -> dict:
+def validate_fields(channel: str, fields: dict[str, str], rules: dict, facts: list[dict], citations: list[int],
+                    *, cited_text: tuple[str, ...] = ()) -> dict:
     template = CHANNELS[channel]
     errors, warnings, counts = [], [], {}
     allowed = allowed_numbers(facts)
+    if channel == PRESS_REQUEST:
+        allowed.update(*(numeric_claims(text) for text in cited_text))
     for key, label in template.fields.items():
         text = fields.get(key, "")
         if not text.strip() and key not in template.optional:
@@ -75,15 +85,20 @@ def validate_fields(channel: str, fields: dict[str, str], rules: dict, facts: li
         for word in rules["blocked"]:
             if word.casefold() in text.casefold():
                 errors.append(f"{label}에 금칙어가 있습니다 — {word}")
+        if channel == PRESS_REQUEST and key not in (*PRESS_COPY_FIELDS, "closing"):
+            continue
         difference = numeric_claims(text) - allowed
         if difference:
             numbers = ", ".join(format_number(*value) for value in sorted(difference))
-            errors.append(f"{label}에서 확인된 사실에 없는 수치를 찾았습니다 — {numbers}")
-    combined = "\n".join(text for key, text in fields.items() if key != "link")
+            basis = "선택한 원문이나 확인 사실" if channel == PRESS_REQUEST else "확인된 사실"
+            errors.append(f"{label}에 {basis}에서 찾을 수 없는 수치가 있습니다 — {numbers}")
+    combined = "\n".join(text for key, text in fields.items()
+                         if key != "link" and (channel != PRESS_REQUEST or key in (*PRESS_COPY_FIELDS, "closing")))
     titles = {fact["value"] for fact in facts if fact["field"] == "book_title"}
     if titles and not any(title in combined for title in titles):
         warnings.append("사실표의 교재명 표기가 문구에 들어가는지 확인해 주세요.")
     curriculum_values = {re.sub(r"\s+", "", fact["value"]) for fact in facts if fact["field"] == "curriculum"}
+    curriculum_values.update(re.sub(r"\s+", "", match) for text in cited_text for match in CURRICULUM.findall(text))
     if any(re.sub(r"\s+", "", match) not in curriculum_values for match in CURRICULUM.findall(combined)):
         errors.append("교육과정 표기를 사실표의 확인값과 맞춰 주세요.")
     if not citations:

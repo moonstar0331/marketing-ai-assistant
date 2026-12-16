@@ -9,7 +9,7 @@ from app.db.catalog import Catalog
 from app.db.database import connection, transaction
 from app.db.documents import Documents
 from app.services.ads import Ads
-from app.services.channels import CHANNELS, TEMPLATE_VERSION, valid_link
+from app.services.channels import CHANNELS, PRESS_REQUEST, TEMPLATE_VERSION, valid_link
 from app.services.drafts import Drafts
 from app.services.facts import Facts
 from app.services.generation import Generation
@@ -76,6 +76,7 @@ class Preview(BaseModel):
     candidate_ids: list[Short] = Field(default_factory=list, max_length=9)
     source_ids: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=10)
     related_revision_id: int | None = Field(default=None, gt=0)
+    previous_request_id: str | None = Field(default=None, max_length=60)
     include_memo: bool = False
 
 
@@ -99,6 +100,8 @@ def _work(catalog: Catalog, documents: Documents, facts: Facts, drafts: Drafts, 
         for record in drafts.publications(campaign_id):
             publications.setdefault(record["draft_id"], record)
         latest = next((item for item in entries if item["channel"] == "press" and any(item["fields"].values())), None)
+        if not latest:
+            latest = next((item for item in entries if item["channel"] == PRESS_REQUEST and item["state"] in {"reviewed", "exported"}), None)
         for key in ("release_date", "deadline"):
             if campaign[key]:
                 dates.append({"date": campaign[key], "title": campaign["title"], "kind": "출시" if key == "release_date" else "자료 마감",
@@ -118,7 +121,8 @@ def _work(catalog: Catalog, documents: Documents, facts: Facts, drafts: Drafts, 
             for key in ("banner15", "push"):
                 if not any(item["channel"] == key and any(item["fields"].values()) for item in entries):
                     suggestions.append({"campaign_id": campaign_id, "campaign": campaign["title"], "tab": "content", "channel": key,
-                                        "title": f"{CHANNELS[key].name} 초안 작성", "related": latest["current_revision_id"], "note": "보도자료 참고"})
+                                        "title": f"{CHANNELS[key].name} 초안 작성", "related": latest["current_revision_id"],
+                                        "note": f"{CHANNELS[latest['channel']].name} 참고"})
         pending = ads.unresolved_overlaps(campaign_id)
         if pending:
             suggestions.append({"campaign_id": campaign_id, "campaign": campaign["title"], "tab": "ads",
@@ -188,6 +192,10 @@ def editorial_router(catalog: Catalog, documents: Documents, facts: Facts, draft
     def save(campaign_id: str, draft_id: str, data: DraftSave):
         return drafts.save(campaign_id, draft_id, data.expected_revision_id, data.fields, data.rules.model_dump(), data.citations, data.reason)
 
+    @router.post(path + "/content/{draft_id}/press-starter")
+    def press_starter(campaign_id: str, draft_id: str, data: Current):
+        return drafts.start_press_request(campaign_id, draft_id, data.expected_revision_id)
+
     @router.get(path + "/content/{draft_id}/revisions/{revision_id}")
     def revision(campaign_id: str, draft_id: str, revision_id: int):
         with connection(catalog.database) as db:
@@ -230,7 +238,11 @@ def editorial_router(catalog: Catalog, documents: Documents, facts: Facts, draft
     @router.post(path + "/generation", status_code=201)
     def preview(campaign_id: str, data: Preview):
         return generation.preview(campaign_id, data.purpose, data.provider, data.draft_id, data.question, data.candidate_ids,
-                                  data.source_ids, data.related_revision_id, data.include_memo)
+                                  data.source_ids, data.related_revision_id, data.include_memo, data.previous_request_id)
+
+    @router.get(path + "/generation/{request_id}")
+    def generated(campaign_id: str, request_id: str):
+        return generation.get(campaign_id, request_id)
 
     @router.post(path + "/generation/{request_id}/start")
     def start(campaign_id: str, request_id: str, data: Start | None = None):

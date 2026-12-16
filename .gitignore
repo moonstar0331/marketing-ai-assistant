@@ -63,3 +63,5 @@ frontend/dist/
 .npm-cache/
 fixtures/generated/
 models/.cache/
+
+sample/

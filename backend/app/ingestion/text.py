@@ -1,11 +1,15 @@
 import re
+from contextlib import closing
+from datetime import date, datetime
 from pathlib import Path
 
 from docx import Document
 from docx.table import Table
 from docx.text.paragraph import Paragraph
+from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 
-from .formats import text_content
+from .formats import MAX_SHEET_COLUMNS, MAX_SHEET_ROWS, text_content
 
 CHUNK_SIZE = 750
 
@@ -94,3 +98,35 @@ def read_docx(path: Path) -> list[dict]:
                     }
                     blocks.extend({"text": value, "method": "docx", "locator": locator} for value in chunks(cell.text))
     return blocks
+
+
+def read_xlsx(path: Path, unit: int) -> list[dict]:
+    # Originals are stored by hash without a filename extension.
+    with path.open("rb") as stream, closing(load_workbook(stream, read_only=True, data_only=True, keep_links=False)) as book:
+        sheet = book.worksheets[unit - 1]
+        blocks = []
+        value_column = None
+        for row, values in enumerate(sheet.iter_rows(max_row=min(sheet.max_row or MAX_SHEET_ROWS, MAX_SHEET_ROWS),
+                                                      max_col=min(sheet.max_column or MAX_SHEET_COLUMNS, MAX_SHEET_COLUMNS),
+                                                      values_only=True), 1):
+            cells = {column: (value.date().isoformat() if isinstance(value, datetime) else value.isoformat() if isinstance(value, date)
+                              else str(value).strip()) for column, value in enumerate(values, 1) if value is not None and str(value).strip()}
+            if not cells:
+                continue
+            if "기입란" in cells.values():
+                value_column = next(column for column, value in cells.items() if value == "기입란")
+                continue
+            label = next((text for column, text in reversed(cells.items()) if value_column and column < value_column), "")
+            keyed = value_column is not None and label and value_column in cells
+            text = cells[value_column] if keyed else " / ".join(cells.values())
+            first, last = (value_column, value_column) if keyed else (min(cells), max(cells))
+            cell = f"{get_column_letter(first)}{row}"
+            if first != last:
+                cell += f":{get_column_letter(last)}{row}"
+            locator = {"kind": "xlsx_cell", "sheet": sheet.title, "cell": cell, "header": label[:160] if keyed else ""}
+            if keyed:
+                paragraphs = re.split(r"\n\s*\n|\n(?=\s*[•●])", text)
+            else:
+                paragraphs = [text]
+            blocks.extend({"text": part, "method": "xlsx", "locator": locator} for paragraph in paragraphs for part in chunks(paragraph))
+        return blocks

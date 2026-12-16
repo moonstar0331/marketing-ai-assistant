@@ -13,7 +13,7 @@ export function FactsPanel({ campaignId, request }: { campaignId: string; reques
   const [saved, setSaved] = useState('');
   const [reviewer, setReviewer] = useState('');
   const [followUp, setFollowUp] = useState('');
-  const [showQuestion, setShowQuestion] = useState(false);
+  const [showQuestion, setShowQuestion] = useState(() => new URLSearchParams(window.location.search).has('followup'));
   const path = campaignApi(campaignId);
   const selectedField = new URLSearchParams(window.location.search).get('field');
   const firstField = selectedField ?? (facts.find(item => item.state === 'needs_review' && item.candidates.length)

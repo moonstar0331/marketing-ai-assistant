@@ -5,6 +5,7 @@ import { ExternalPermission } from './external-permission';
 export type Locator = {
   kind: string; page?: number; box?: [number, number, number, number];
   start?: number; end?: number; paragraph?: number; table?: number; row?: number; column?: number; heading?: string;
+  sheet?: string; cell?: string;
 };
 
 type Revision = {
@@ -15,6 +16,7 @@ type Revision = {
 type SourceUnit = { unit_key: string; status: string; error_code: string | null };
 
 export function sourceLabel(locator: Locator) {
+  if (locator.sheet && locator.cell) return `${locator.sheet} · ${locator.cell}`;
   const heading = locator.heading ? `${locator.heading} · ` : '';
   const table = locator.table ? `표 ${locator.table} · ${locator.row}행 ${locator.column}열` : '';
   if (locator.page) return `${locator.page}쪽${table ? ` · ${table}` : ''}`;
@@ -117,7 +119,7 @@ export function SourceViewer({ campaignId, version, request }: { campaignId: str
       </div>
       <div className="viewer-toolbar">
         {showImage && units.length > 0 && <label>페이지<select value={unit} onChange={event => chooseUnit(event.target.value)}>
-          {units.map(entry => <option key={entry.unit_key} value={entry.unit_key}>{entry.unit_key}쪽 · {unitStates[entry.status] ?? entry.status}</option>)}
+          {units.map(entry => <option key={entry.unit_key} value={entry.unit_key}>{entry.unit_key}{version.format === 'xlsx' ? '번 시트' : '쪽'} · {unitStates[entry.status] ?? entry.status}</option>)}
         </select></label>}
         {unitInfo?.error_code && <p role="status">{errors[unitInfo.error_code] ?? '추출에 실패했습니다.'}</p>}
       </div>

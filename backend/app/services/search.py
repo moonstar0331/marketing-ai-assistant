@@ -14,7 +14,7 @@ from app.db.documents import normalize
 FORMAT_VERSION = 1
 MODEL_ERRORS = (httpx.HTTPError, ValueError, KeyError, TypeError, OverflowError)
 SOURCE_SELECT = """
-    SELECT r.id AS revision_id, r.text, r.normalized, r.locator, r.needs_review, r.revision,
+    SELECT r.id AS revision_id, r.text, r.normalized, r.locator, r.needs_review, r.revision, r.method,
            b.id AS block_id, b.unit_key, v.id AS version_id, v.version, v.filename,
            d.campaign_id, d.title AS document_title, c.title AS campaign_title,
            e.label AS edition, bk.title AS book_title
@@ -42,7 +42,7 @@ def _fts_query(text: str) -> str:
 
 def evidence_hit(row) -> dict:
     value = {key: row[key] for key in (
-        "revision_id", "text", "revision", "block_id", "unit_key", "version_id", "version", "filename",
+        "revision_id", "text", "revision", "block_id", "unit_key", "version_id", "version", "filename", "method",
         "campaign_id", "document_title", "campaign_title", "edition", "book_title",
     )}
     value["locator"] = json.loads(row["locator"])

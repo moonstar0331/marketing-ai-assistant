@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from .pages import image_blocks, pdf_blocks
-from .text import read_docx, read_text
+from .text import read_docx, read_text, read_xlsx
 
 
 def extract(path: Path, file_format: str, page: int) -> list[dict]:
@@ -14,6 +14,8 @@ def extract(path: Path, file_format: str, page: int) -> list[dict]:
         return image_blocks(path)
     if file_format == "docx":
         return read_docx(path)
+    if file_format == "xlsx":
+        return read_xlsx(path, page)
     return read_text(path, markdown=file_format == "markdown")
 
 
