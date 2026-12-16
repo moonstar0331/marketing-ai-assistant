@@ -224,7 +224,9 @@ docker compose cp app:/tmp/pdf-alignment.png tmp/pdf-alignment.png
 | 화면이나 터미널에 나타나는 상태 | 확인할 항목 |
 | --- | --- |
 | Docker 서버에 연결할 수 없음 | Docker Desktop의 WSL 2 Linux 엔진과 현재 Windows 계정의 Docker 접근 권한을 확인합니다. 지금 데모를 확인하려면 [Docker 없이 실행](#docker-없이-windows에서-데모-실행)할 수 있습니다. |
-| 기본 Docker 주소를 이미 사용 중 | `.env`의 `APP_PORT`를 바꾸고 실행 스크립트를 다시 실행합니다. |
+| `App image build failed` | 바로 위 `ERROR` 줄과 실패한 빌드 단계를 확인합니다. 빌드 출력만 다시 보려면 `docker compose --progress plain build app`을 실행합니다. |
+| `Container startup failed` | 바로 위 Docker 오류, 컨테이너 상태와 로그를 확인합니다. 상태는 `docker compose ps -a`, 로그는 `docker compose logs --tail 30 app ollama`로 다시 볼 수 있습니다. |
+| `port is already allocated` 또는 `address already in use` | `.env`의 `APP_PORT`를 사용 가능한 번호로 바꾸고 실행 스크립트를 다시 실행합니다. |
 | 브라우저 연결 만료 | Docker에서는 `.\scripts\start.ps1`을, 직접 실행한 데모에서는 두 번째 PowerShell의 브라우저 연결 명령을 다시 실행합니다. |
 | 모델 등록 필요 | GGUF 파일 이름과 위치, `.env`의 모델 이름을 확인하고 모델 등록 스크립트를 실행합니다. |
 | Ollama에 연결할 수 없음 | `docker compose ps`와 `docker compose logs ollama`에서 로컬 엔진 상태를 확인합니다. |

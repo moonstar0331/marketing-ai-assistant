@@ -4,6 +4,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 $root = Split-Path -Parent $PSScriptRoot
 
 Push-Location -LiteralPath $root
@@ -12,11 +13,23 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Docker Desktop Linux engine is unavailable. Start Docker Desktop with WSL 2 and verify your Docker access.' }
     if ($engine -notmatch '^(\d+)\.' -or [int]$Matches[1] -lt 28) { throw 'Docker Engine 28 or newer is required for loopback-only port publishing.' }
 
-    $arguments = @('compose', 'up', '-d', '--wait', '--wait-timeout', '120')
-    if ($Build) { $arguments += '--build' } else { $arguments += '--no-build' }
-    & docker @arguments
+    if ($Build) {
+        Write-Host 'Building the app image...'
+        & docker compose --progress plain build app
+        if ($LASTEXITCODE -ne 0) {
+            throw "App image build failed (Docker exit code $LASTEXITCODE). See the failed build step above."
+        }
+    }
+
+    Write-Host 'Starting the app and Ollama...'
+    & docker compose --progress plain up -d --no-build --wait --wait-timeout 120
     if ($LASTEXITCODE -ne 0) {
-        throw 'Container startup failed. Check Docker output for a port conflict or a missing image. If the port is busy, set APP_PORT in .env.'
+        $startupExitCode = $LASTEXITCODE
+        Write-Host 'Container status:'
+        & docker compose ps -a
+        Write-Host 'Recent container logs:'
+        & docker compose logs --no-color --tail 30 app ollama
+        throw "Container startup failed (Docker exit code $startupExitCode). See the Docker error, status and logs above."
     }
 
     $published = & docker compose port app 8000
