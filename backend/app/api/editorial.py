@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from app.db.catalog import Catalog
 from app.db.database import connection, transaction
 from app.db.documents import Documents
+from app.services.ads import Ads
 from app.services.channels import CHANNELS, TEMPLATE_VERSION, valid_link
 from app.services.drafts import Drafts
 from app.services.facts import Facts
@@ -83,7 +84,7 @@ SAMPLE = [
 ]
 
 
-def _work(catalog: Catalog, facts: Facts, drafts: Drafts, today: date) -> dict:
+def _work(catalog: Catalog, facts: Facts, drafts: Drafts, ads: Ads, today: date) -> dict:
     suggestions, dates, recent = [], [], []
     campaigns = catalog.campaigns()
     for campaign in campaigns:
@@ -106,6 +107,10 @@ def _work(catalog: Catalog, facts: Facts, drafts: Drafts, today: date) -> dict:
                 if not any(item["channel"] == key and any(item["fields"].values()) for item in entries):
                     suggestions.append({"campaign_id": campaign_id, "campaign": campaign["title"], "tab": "content", "channel": key,
                                         "title": f"{CHANNELS[key].name} 초안 작성", "related": latest["current_revision_id"], "note": "보도자료 참고"})
+        pending = ads.unresolved_overlaps(campaign_id)
+        if pending:
+            suggestions.append({"campaign_id": campaign_id, "campaign": campaign["title"], "tab": "ads",
+                                "title": "광고 집계 기준 선택", "note": f"겹치는 범위 {pending}곳은 선택 전까지 합산하지 않습니다."})
         for item in entries:
             label = CHANNELS[item["channel"]].name
             shared = {"title": label, "campaign_id": campaign_id, "draft_id": item["id"], "state": item["state"]}
@@ -127,13 +132,13 @@ def _work(catalog: Catalog, facts: Facts, drafts: Drafts, today: date) -> dict:
     return {"campaigns": campaigns, "dates": dates, "suggestions": suggestions, "recent": recent[:6], "today": today.isoformat()}
 
 
-def editorial_router(catalog: Catalog, documents: Documents, facts: Facts, drafts: Drafts, generation: Generation, access) -> APIRouter:
+def editorial_router(catalog: Catalog, documents: Documents, facts: Facts, drafts: Drafts, generation: Generation, ads: Ads, access) -> APIRouter:
     router = APIRouter(prefix="/api", dependencies=[Depends(access)])
     path = "/campaigns/{campaign_id}"
 
     @router.get("/workspace")
     def workspace(today: date | None = None):
-        return _work(catalog, facts, drafts, today or date.today())
+        return _work(catalog, facts, drafts, ads, today or date.today())
 
     @router.post("/demo", status_code=201)
     def demo():

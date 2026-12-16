@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type Campaign, type RequestApi } from './api';
+import { AdsPanel } from './ads-panel';
 import { DocumentsPanel } from './documents';
 import { DraftsPanel } from './drafts-panel';
 import { FactsPanel } from './facts-panel';
@@ -127,7 +128,7 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
       {tab === 'search' && <SearchPanel campaignId={id} request={request} />}
       {tab === 'facts' && <FactsPanel campaignId={id} request={request} />}
       {tab === 'content' && <DraftsPanel campaignId={id} request={request} />}
-      {tab === 'ads' && <p className="subtle">광고 성과는 광고 파일 분석 단계에서 연결합니다.</p>}
+      {tab === 'ads' && <AdsPanel campaignId={id} request={request} />}
       {error && <p role="alert" className="error-text">{error}</p>}
     </>
   );

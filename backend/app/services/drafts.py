@@ -11,6 +11,7 @@ from docx.shared import Mm, Pt
 from app.db.catalog import now
 from app.db.database import connection, transaction
 from app.db.documents import Conflict
+from app.ads.links import draft_ad_context
 from app.services.channels import CHANNELS, DEFAULT_BLOCKED, TEMPLATE_VERSION, validate_fields
 from app.services.facts import Facts, active_evidence
 
@@ -110,7 +111,8 @@ class Drafts:
                 (revision["reused_from"],),
             ).fetchone()
             return {**dict(draft), "revision": revision, "history": history, "publications": publications,
-                    "validation": self._check(db, draft, revision), "reuse_origin": dict(origin) if origin else None}
+                    "validation": self._check(db, draft, revision), "reuse_origin": dict(origin) if origin else None,
+                    "ad_context": draft_ad_context(db, draft_id)}
 
     def save(self, campaign_id, draft_id, expected, fields, rules, citations, reason):
         with transaction(self.database) as db:

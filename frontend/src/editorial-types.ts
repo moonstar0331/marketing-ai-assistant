@@ -1,4 +1,5 @@
 import { campaignLink } from './api';
+import type { AdContext } from './ads-types';
 import type { Locator } from './source-viewer';
 
 export type Evidence = {
@@ -31,6 +32,7 @@ export type DraftDetail = Omit<DraftItem, 'fields'> & {
   publications: { id: number; outcome: 'posted' | 'failed'; publication_url: string; occurred_at: string; note: string }[];
   validation: { errors: string[]; warnings: string[]; counts: Record<string, { length: number; limit: number | null }> };
   reuse_origin: { draft_id: string; campaign_id: string; title: string; revision_id: number; version: number } | null;
+  ad_context: AdContext | null;
 };
 export type Template = { name: string; fields: Record<string, string>; limits: Record<string, number>; optional: string[] };
 export type Reusable = { id: number; title: string; channel: string; campaign_id: string; draft_id: string; fields: Record<string, string> };

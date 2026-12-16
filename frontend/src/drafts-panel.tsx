@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import { draftStates, evidenceLink, type ContentIndex, type DraftDetail, type DraftState, type GenerationOptions, type Revision } from './editorial-types';
+import { AdContextCard } from './ad-context';
 import { GenerationPanel } from './generation-panel';
 import { sourceLabel } from './source-viewer';
 
@@ -206,6 +207,7 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
       {detail.reuse_origin && <p><a href={campaignLink(detail.reuse_origin.campaign_id, new URLSearchParams({
         tab: 'content', draft: detail.reuse_origin.draft_id, revision: String(detail.reuse_origin.revision_id),
       }))}>재사용 출처 · {detail.reuse_origin.title} {detail.reuse_origin.version}차</a></p>}
+      {detail.ad_context && <AdContextCard campaignId={campaignId} context={detail.ad_context} />}
       <div className="work-grid">
         <div>
           <fieldset className="form-stack selection-list" disabled={busy}>

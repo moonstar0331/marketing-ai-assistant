@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.api.ads import ads_router
 from app.api.campaigns import build_router
 from app.api.editorial import editorial_router
 from app.api.sessions import COOKIE_NAME, SESSION_SECONDS, Sessions, csrf_token
@@ -15,6 +16,7 @@ from app.db.catalog import Catalog
 from app.db.documents import Conflict, Documents
 from app.db.workspace import Workspace
 from app.ingestion.formats import MAX_REQUEST_BYTES
+from app.services.ads import MAX_AD_FILE_BYTES, Ads
 from app.services.drafts import Drafts
 from app.services.facts import Facts
 from app.services.generation import Generation
@@ -37,6 +39,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
     search = Search(workspace.database, settings.embedding_model, embedding_provider or ollama.embed)
     facts = Facts(workspace.database)
     drafts = Drafts(workspace.database, facts)
+    ads = Ads(workspace, drafts)
     generation = Generation(workspace.database, facts, drafts, settings.generation_model, generator or ollama.generate)
 
     @asynccontextmanager
@@ -74,6 +77,10 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
             length = request.headers.get("content-length", "")
             if not length.isascii() or not length.isdecimal() or len(length) > 10 or int(length) > MAX_REQUEST_BYTES:
                 return JSONResponse({"detail": "한 번에 최대 100MB까지 등록할 수 있습니다."}, status_code=413)
+        if request.method == "POST" and request.url.path.startswith("/api/campaigns/") and request.url.path.endswith("/ads/files"):
+            length = request.headers.get("content-length", "")
+            if not length.isascii() or not length.isdecimal() or len(length) > 10 or int(length) > MAX_AD_FILE_BYTES + 1024 * 1024:
+                return JSONResponse({"detail": "광고 파일은 20MB 이하여야 합니다."}, status_code=413)
         response = await call_next(request)
         if request.url.path.startswith("/api/") or request.url.path == "/":
             response.headers["Cache-Control"] = "no-store"
@@ -132,7 +139,8 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
         }
 
     app.include_router(build_router(catalog, documents, search, writable_session))
-    app.include_router(editorial_router(catalog, documents, facts, drafts, generation, writable_session))
+    app.include_router(editorial_router(catalog, documents, facts, drafts, generation, ads, writable_session))
+    app.include_router(ads_router(catalog, ads, writable_session))
     app.mount("/assets", StaticFiles(directory=settings.static_dir / "assets", check_dir=False), name="assets")
 
     @app.get("/", include_in_schema=False)

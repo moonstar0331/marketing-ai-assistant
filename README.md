@@ -62,6 +62,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 2. **사실표**에서 `수록 문항 수`의 두 원문을 열고 가상의 편집부 자료에 따라 `120문항`을 선택합니다. 확인자와 선택 사유를 기록합니다.
 3. **산출물**에서 **보도자료**를 고르고 **새 산출물**을 누릅니다. **AI 초안 제안**의 실행 방식에서 **가상 교재 데모**를 선택하고 **모델 입력 미리보기**, **이 입력으로 실행** 순서로 누릅니다. 가상 교재 데모에는 AI 모델 설치가 필요하지 않습니다.
 4. 제안과 현재 편집본을 비교하고 적용합니다. 편집·검수 후 **검토 완료**를 저장하고 Word 파일을 다운로드합니다. 개인 홈의 다음 업무에서 15자 배너나 앱푸시를 이어서 작성할 수 있습니다.
+5. **광고 성과**에서 **가상 교재 샘플 광고 파일**의 `advertising.csv`를 골라 미리보기를 확인한 뒤 확정합니다. `advertising-duplicate.csv`·`advertising-cp949.csv`로 다시 등록해도 합계가 그대로인지, `advertising-updated.csv`에서 선택한 수정 행만 반영되는지 확인합니다. `advertising.xlsx`의 `기간 집계` 시트를 가져오면 겹치는 범위에서 집계 기준을 고릅니다. 소재별 표의 **대체 문구 작성**을 누르면 광고 소재 산출물이 원천 행·비교 기간과 함께 열립니다.
 
 ### Windows에서 실제 AI 모델 연결
 
@@ -177,7 +178,7 @@ docker-compose.yml   app · ollama 서비스와 데이터 볼륨
 ```powershell
 # 저장소 루트에서 실행
 py -3.13 -m venv .venv
-& .\.venv\Scripts\python.exe -m pip install -e '.\backend[fixtures]'
+& .\.venv\Scripts\python.exe -m pip install -e '.\backend[local]'
 & .\.venv\Scripts\python.exe scripts\generate-fixtures.py
 & .\.venv\Scripts\python.exe -m unittest discover -s backend\tests -v
 
@@ -193,7 +194,7 @@ macOS·Linux에서는 아래 명령을 사용합니다. `KOREAN_FONT`에는 해�
 ```bash
 # 저장소 루트에서 실행
 python3.13 -m venv .venv
-.venv/bin/python -m pip install -e './backend[fixtures]'
+.venv/bin/python -m pip install -e './backend[local]'
 KOREAN_FONT='/path/to/installed-korean-font.ttf'
 .venv/bin/python scripts/generate-fixtures.py --font "$KOREAN_FONT"
 .venv/bin/python -m unittest discover -s backend/tests -v
@@ -243,8 +244,9 @@ docker compose cp app:/tmp/pdf-alignment.png tmp/pdf-alignment.png
 
 - [제품 요구사항](education-marketing-ai-assistant-requirements.md)
 - [기술 스택 및 설계](education-marketing-ai-assistant-design.md)
-- [T01~T20에서 적용한 AI 기술](education-marketing-ai-assistant-ai-technology.md)
+- [T01~T23에서 적용한 AI 기술](education-marketing-ai-assistant-ai-technology.md)
 - [작업계획과 진행 현황](education-marketing-ai-assistant-work-plan.md)
 - [T01~T05 검증 기록](fixtures/validation-t01-t05.md)
 - [T06~T12 검증 기록](fixtures/validation-t06-t12.md)
 - [T13~T20 검증 기록](fixtures/validation-t13-t20.md)
+- [T21~T23 검증 기록](fixtures/validation-t21-t23.md)
