@@ -2,8 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { localApi } from './api';
 import { CampaignDetail, Campaigns } from './campaigns';
+import { Logo } from './logo';
+import { applyTheme, initialTheme, useTheme } from './theme';
 import { WorkspaceHome } from './workspace-home';
 import './styles.css';
+
+applyTheme(initialTheme()); // before the first render, so the page never flashes the wrong theme
 
 type SystemStatus = {
   workspace: { directory: string; storage: string };
@@ -50,6 +54,7 @@ function App() {
   const campaignId = window.location.pathname.split('/')[2];
   const csrf = screen.state === 'ready' ? screen.csrfToken : '';
   const request = useMemo(() => localApi(csrf), [csrf]);
+  const { theme, toggle } = useTheme();
 
   const refresh = () => {
     setScreen({ state: 'loading' });
@@ -72,11 +77,20 @@ function App() {
   return (
     <>
       <header>
-        {screen.state === 'loading' ? <span className="brand">교재 마케팅 작업실</span> : <a className="brand" href="/">교재 마케팅 작업실</a>}
+        {screen.state === 'loading'
+          ? <span className="brand"><Logo /><span className="brand-sub">교재 마케팅 작업실</span></span>
+          : <a className="brand" href="/" aria-label="EToos 교재 마케팅 작업실, 개인 홈"><Logo /><span className="brand-sub">교재 마케팅 작업실</span></a>}
         {screen.state === 'ready' && <nav aria-label="주 메뉴">
           <a href="/" aria-current={campaign ? undefined : 'page'}>개인 홈</a>
           <a href="/campaigns" aria-current={campaign ? 'page' : undefined}>캠페인</a>
         </nav>}
+        <div className="header-tools">
+          {screen.state === 'ready' && <span className={`model-pill ${screen.status.ollama.state}`}>로컬 모델 · {modelStates[screen.status.ollama.state]}</span>}
+          <button className="ghost" onClick={toggle} aria-label={theme === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'}>
+            {theme === 'dark' ? '라이트 모드' : '다크 모드'}
+          </button>
+          {screen.state === 'ready' && <button className="ghost" onClick={() => void closeSession(screen.csrfToken)}>연결 종료</button>}
+        </div>
       </header>
       <main>
         {(!campaignId || screen.state !== 'ready') && <div className="heading">
@@ -108,9 +122,6 @@ function App() {
             </section>
           </div>
           </>
-        )}
-        {screen.state === 'ready' && (
-          <button className="end-session" onClick={() => void closeSession(screen.csrfToken)}>브라우저 연결 종료</button>
         )}
       </main>
     </>

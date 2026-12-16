@@ -157,7 +157,8 @@ export function AdImport({ campaignId, request, samples, onImported }: {
         </fieldset>
 
         {preview.problems.map(problem => <p key={problem} role="alert" className="error-text">{problem}</p>)}
-        <p><strong>추가 {preview.counts.add}</strong> · 수정 대상 {preview.counts.update} · 중복 {preview.counts.duplicate} · 충돌 {preview.counts.conflict} · 오류 {preview.counts.error}</p>
+        <p className="stats">{(['add', 'update', 'duplicate', 'conflict', 'error'] as RowStatus[]).map(status =>
+          <span key={status} className={`chip chip-${status}`}>{status === 'update' ? '수정 대상' : statusNames[status]} <b>{preview.counts[status]}</b></span>)}</p>
         <p className="subtle">누락값 — {(Object.keys(metricNames) as (keyof typeof metricNames)[]).map(key => `${metricNames[key]} ${preview.missing[key]}행`).join(' · ')}</p>
         {preview.new_overlaps > 0 && <p role="status" className="error-text">추가할 행이 이미 등록된 일별·기간 집계 범위와 겹칩니다({preview.new_overlaps}곳). 확정 후 ‘겹치는 범위’에서 집계 기준을 선택하기 전까지 해당 소재는 합산하지 않습니다.</p>}
 
@@ -170,10 +171,10 @@ export function AdImport({ campaignId, request, samples, onImported }: {
           <table>
             <thead><tr><th scope="col">선택</th><th scope="col">원본 행</th><th scope="col">상태</th>
               {header.map((name, index) => <th key={index} scope="col">{name}</th>)}<th scope="col">설명</th></tr></thead>
-            <tbody>{preview.rows.map(row => <tr key={row.source_row}>
+            <tbody>{preview.rows.map(row => <tr key={row.source_row} className={`row-${row.status}`}>
               <td>{row.status === 'update' && row.key && <input type="checkbox" aria-label={`${row.source_row}행 수정 선택`} checked={selected.includes(row.key)}
                 onChange={event => setSelected(event.target.checked ? [...selected, row.key!] : selected.filter(key => key !== row.key))} />}</td>
-              <td>{row.source_row}</td><td className={row.status === 'error' || row.status === 'conflict' ? 'error-text' : undefined}>{statusNames[row.status]}</td>
+              <td>{row.source_row}</td><td><span className={`chip chip-${row.status}`}>{statusNames[row.status]}</span></td>
               {row.raw.map((cell, index) => <td key={index}>{cell}</td>)}
               <td>{[...row.messages, changed(row)].filter(Boolean).join(' · ')}</td>
             </tr>)}</tbody>
@@ -181,7 +182,7 @@ export function AdImport({ campaignId, request, samples, onImported }: {
         </div>
         {preview.total > preview.shown && <p className="subtle">{preview.total}행 중 {preview.shown}행만 표시했습니다(오류·충돌·수정·추가·중복 순).</p>}
         <div className="actions">
-          <button disabled={busy || stale || preview.problems.length > 0 || applicable === 0} onClick={() => void confirm()}>
+          <button className="primary" disabled={busy || stale || preview.problems.length > 0 || applicable === 0} onClick={() => void confirm()}>
             확정해서 가져오기 (추가 {preview.counts.add} · 수정 {selected.length})
           </button>
           <button type="button" onClick={() => { setPreview(undefined); setSource(undefined); }}>미리보기 닫기</button>

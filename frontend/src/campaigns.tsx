@@ -66,7 +66,7 @@ export function Campaigns({ request }: { request: RequestApi }) {
             <label>자료 마감<input name="deadline" type="date" /></label>
           </div>
           <label>메모<textarea name="notes" rows={3} maxLength={5000} /></label>
-          <button disabled={saving}>캠페인 만들기</button>
+          <button className="primary" disabled={saving}>캠페인 만들기</button>
         </form>
         {error && <p role="alert" className="error-text">{error}</p>}
       </section>
@@ -101,35 +101,42 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
 
   if (!campaign) return <p role={error ? 'alert' : 'status'}>{error || '캠페인을 불러오는 중입니다.'}</p>;
   return (
-    <>
-      <div className="campaign-intro">
-        <div><p className="subtle">{campaign.book_title} · {campaign.edition}</p><h1>{campaign.title}</h1></div>
-        <a href="/campaigns">캠페인 목록</a>
-      </div>
-      <details className="campaign-details">
-        <summary>메모와 일정{campaign.deadline ? ` · 마감 ${campaign.deadline}` : ''}</summary>
-        {campaign.release_date && <p>교재 출시일 {campaign.release_date}</p>}
-        <form className="form-stack" onSubmit={update}>
-          <div className="form-row">
-            <label>캠페인명<input name="title" required maxLength={160} defaultValue={campaign.title} /></label>
-            <label>자료 마감<input name="deadline" type="date" defaultValue={campaign.deadline ?? ''} /></label>
-          </div>
-          <label>메모<textarea name="notes" rows={3} maxLength={5000} defaultValue={campaign.notes} /></label>
-          <button>저장</button>
-        </form>
-        {message && <p role="status">{message}</p>}
+    <div className="campaign-layout">
+      <aside className="campaign-rail" aria-label="캠페인 메뉴">
+        <a className="back" href="/campaigns">← 캠페인 목록</a>
+        <p className="subtle">{campaign.book_title} · {campaign.edition}</p>
+        <h1>{campaign.title}</h1>
+        {(campaign.release_date || campaign.deadline) && <div className="rail-dates">
+          {campaign.release_date && <span>교재 출시 <strong>{campaign.release_date}</strong></span>}
+          {campaign.deadline && <span>자료 마감 <strong>{campaign.deadline}</strong></span>}
+        </div>}
+        <nav className="rail-nav" aria-label="캠페인 작업">
+          {tabs.map(item => <a key={item.key} aria-current={tab === item.key ? 'page' : undefined}
+            href={campaignLink(id, new URLSearchParams({ tab: item.key }))}>{item.label}</a>)}
+        </nav>
+      </aside>
+      <div className="campaign-main">
+        <details className="campaign-details">
+          <summary>메모와 일정{campaign.deadline ? ` · 마감 ${campaign.deadline}` : ''}</summary>
+          {campaign.release_date && <p>교재 출시일 {campaign.release_date}</p>}
+          <form className="form-stack" onSubmit={update}>
+            <div className="form-row">
+              <label>캠페인명<input name="title" required maxLength={160} defaultValue={campaign.title} /></label>
+              <label>자료 마감<input name="deadline" type="date" defaultValue={campaign.deadline ?? ''} /></label>
+            </div>
+            <label>메모<textarea name="notes" rows={3} maxLength={5000} defaultValue={campaign.notes} /></label>
+            <button>저장</button>
+          </form>
+          {message && <p role="status">{message}</p>}
+          {error && <p role="alert" className="error-text">{error}</p>}
+        </details>
+        {tab === 'documents' && <DocumentsPanel campaignId={id} request={request} />}
+        {tab === 'search' && <SearchPanel campaignId={id} request={request} />}
+        {tab === 'facts' && <FactsPanel campaignId={id} request={request} />}
+        {tab === 'content' && <DraftsPanel campaignId={id} request={request} />}
+        {tab === 'ads' && <AdsPanel campaignId={id} request={request} />}
         {error && <p role="alert" className="error-text">{error}</p>}
-      </details>
-      <nav className="tabs" aria-label="캠페인 메뉴">
-        {tabs.map(item => <a key={item.key} aria-current={tab === item.key ? 'page' : undefined}
-          href={campaignLink(id, new URLSearchParams({ tab: item.key }))}>{item.label}</a>)}
-      </nav>
-      {tab === 'documents' && <DocumentsPanel campaignId={id} request={request} />}
-      {tab === 'search' && <SearchPanel campaignId={id} request={request} />}
-      {tab === 'facts' && <FactsPanel campaignId={id} request={request} />}
-      {tab === 'content' && <DraftsPanel campaignId={id} request={request} />}
-      {tab === 'ads' && <AdsPanel campaignId={id} request={request} />}
-      {error && <p role="alert" className="error-text">{error}</p>}
-    </>
+      </div>
+    </div>
   );
 }

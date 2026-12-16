@@ -20,7 +20,7 @@ export function SummaryCells({ summary, currency }: { summary: Summary; currency
     <td>{amount(totals.conversions)}</td><td>{amount(totals.revenue, ` ${currency}`)}</td>
     {(Object.keys(ratioNames) as (keyof typeof ratioNames)[]).map(key => {
       const { text, why } = ratioText(summary, key, currency);
-      return <td key={key} title={why || undefined} className={why ? 'subtle' : undefined}>{text}</td>;
+      return <td key={key} title={why || undefined} className={why ? 'na' : 'ratio'}>{text}</td>;
     })}
   </>;
 }

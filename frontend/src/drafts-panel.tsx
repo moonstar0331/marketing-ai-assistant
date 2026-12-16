@@ -43,7 +43,7 @@ export function DraftsPanel({ campaignId, request }: { campaignId: string; reque
       <form onSubmit={create} className="form-row spaced">
         <label>채널<select name="channel" defaultValue={query.get('channel') ?? 'press'}>
           {Object.entries(index.templates).map(([key, item]) => <option key={key} value={key}>{item.name}</option>)}
-        </select></label><button className="align-end">새 산출물</button>
+        </select></label><button className="primary align-end">새 산출물</button>
       </form>
       <ul className="plain-list">
         {index.drafts.map(item => <li key={item.id} className="list-row">

@@ -51,44 +51,58 @@ export function WorkspaceHome({ request }: { request: RequestApi }) {
   const today = workspace?.dates.filter(item => item.date === workspace.today && item.kind !== '내보낸 편집본') ?? [];
   const dates = workspace?.dates.filter(item => item.date.startsWith(month)) ?? [];
   return <>
-    <div className="actions dashboard-actions"><a href="/campaigns">캠페인 목록과 새 캠페인</a>
-      <button disabled={loadingDemo} onClick={() => void demo()}>가상 교재 데모 열기</button>
+    <div className="actions dashboard-actions">
+      <button className="primary" disabled={loadingDemo} onClick={() => void demo()}>가상 교재 데모 열기</button>
+      <a href="/campaigns">캠페인 목록과 새 캠페인</a>
+      {recent && <a href={campaignLink(recent.id)}>최근 열기 · {recent.title}</a>}
     </div>
     {error && <p className="error-text" role="alert">{error}</p>}
-    {workspace && <div className="work-grid">
-      <section aria-labelledby="work-title">
-        <h2 id="work-title">진행 중인 캠페인</h2>
-        {recent && <p><a href={campaignLink(recent.id)}>최근 열기 · {recent.title}</a></p>}
-        {workspace.campaigns.length === 0 && <p>캠페인을 등록하거나 가상 교재 데모를 열어 보세요.</p>}
-        <ul className="plain-list">{workspace.campaigns.slice(0, 6).map(item => <li className="list-row" key={item.id}>
-          <a href={campaignLink(item.id)}>{item.title}</a><small>{item.book_title} · {item.edition}{item.deadline && ` · 마감 ${item.deadline}`}</small>
-        </li>)}</ul>
-        <h3>오늘 일정</h3>
-        {today.length ? <ul className="plain-list">{today.map((item, index) => <li key={index}><a href={workDateLink(item)}>{item.kind} · {item.title}</a></li>)}</ul>
-          : <p className="subtle">오늘 예정된 일정이 없습니다.</p>}
-        {workspace.recent.length > 0 && <>
-          <h3>최근 편집한 산출물</h3>
-          <ul className="plain-list">{workspace.recent.map(item => <li key={item.draft_id} className="list-row">
-            <a href={workDateLink(item)}>{item.title} · {item.kind}</a><small>{item.state && draftStates[item.state]}</small>
-          </li>)}</ul>
-        </>}
-      </section>
-      <section aria-labelledby="calendar-title">
-        <h2 id="calendar-title">개인 캠페인 캘린더</h2>
-        <label className="spaced">볼 달<input type="month" value={month} onChange={event => setMonth(event.target.value)} /></label>
-        {dates.length === 0 && <p className="subtle">이 달에 기록된 일정이 없습니다.</p>}
-        <ul className="plain-list">{dates.map((item, index) => <li key={index} className="list-row">
-          <a href={workDateLink(item)}>{item.date} · {item.kind} · {item.title}</a>
-          {item.state && <small>{draftStates[item.state]}</small>}
-        </li>)}</ul>
-      </section>
-      <section aria-labelledby="suggestions-title">
-        <h2 id="suggestions-title">다음 업무</h2>
-        {workspace.suggestions.length === 0 && <p className="subtle">확인하거나 이어서 작성할 업무가 생기면 여기에 표시됩니다.</p>}
-        <ul className="plain-list">{workspace.suggestions.map((item, index) => <li key={index} className="list-row">
-          <a href={suggestionLink(item)}>{item.title}</a><small>{item.campaign}{item.note && ` · ${item.note}`}</small>
-        </li>)}</ul>
-      </section>
-    </div>}
+    {workspace && <>
+      <div className="stat-row">
+        <div className="stat"><b>{workspace.campaigns.length}</b><span>진행 중인 캠페인</span></div>
+        <div className="stat"><b>{today.length}</b><span>오늘 일정</span></div>
+        <div className="stat"><b>{workspace.suggestions.length}</b><span>다음 업무</span></div>
+      </div>
+      <div className="home-grid">
+        <div className="home-main">
+          <section aria-labelledby="suggestions-title">
+            <h2 id="suggestions-title">다음 업무</h2>
+            {workspace.suggestions.length === 0 && <p className="empty">확인하거나 이어서 작성할 업무가 생기면 여기에 표시됩니다.</p>}
+            <ul className="plain-list suggestion-list">{workspace.suggestions.map((item, index) => <li key={index} className="list-row">
+              <a href={suggestionLink(item)}>{item.title}</a><small>{item.campaign}{item.note && ` · ${item.note}`}</small>
+            </li>)}</ul>
+          </section>
+          <section aria-labelledby="work-title">
+            <h2 id="work-title">진행 중인 캠페인</h2>
+            {workspace.campaigns.length === 0 && <p className="empty">캠페인을 등록하거나 가상 교재 데모를 열어 보세요.</p>}
+            <ul className="plain-list">{workspace.campaigns.slice(0, 6).map(item => <li className="list-row" key={item.id}>
+              <a href={campaignLink(item.id)}>{item.title}</a><small>{item.book_title} · {item.edition}{item.deadline && ` · 마감 ${item.deadline}`}</small>
+            </li>)}</ul>
+          </section>
+        </div>
+        <div className="home-side">
+          <section aria-labelledby="today-title">
+            <h2 id="today-title">오늘 일정</h2>
+            {today.length ? <ul className="plain-list">{today.map((item, index) => <li key={index} className="list-row"><a href={workDateLink(item)}>{item.kind} · {item.title}</a></li>)}</ul>
+              : <p className="subtle">오늘 예정된 일정이 없습니다.</p>}
+          </section>
+          <section aria-labelledby="calendar-title">
+            <h2 id="calendar-title">개인 캠페인 캘린더</h2>
+            <label className="spaced">볼 달<input type="month" value={month} onChange={event => setMonth(event.target.value)} /></label>
+            {dates.length === 0 && <p className="subtle">이 달에 기록된 일정이 없습니다.</p>}
+            <ul className="plain-list">{dates.map((item, index) => <li key={index} className="list-row">
+              <a href={workDateLink(item)}>{item.date} · {item.kind} · {item.title}</a>
+              {item.state && <small>{draftStates[item.state]}</small>}
+            </li>)}</ul>
+          </section>
+          {workspace.recent.length > 0 && <section aria-labelledby="recent-title">
+            <h2 id="recent-title">최근 편집한 산출물</h2>
+            <ul className="plain-list">{workspace.recent.map(item => <li key={item.draft_id} className="list-row">
+              <a href={workDateLink(item)}>{item.title} · {item.kind}</a><small>{item.state && draftStates[item.state]}</small>
+            </li>)}</ul>
+          </section>}
+        </div>
+      </div>
+    </>}
   </>;
 }

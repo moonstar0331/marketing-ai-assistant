@@ -16,18 +16,18 @@ function WindowRows({ group, report, kind, onImprove }: { group: Group; report: 
   const window = group[kind];
   const range = `${window.start} ~ ${window.end}`;
   const name = kind === 'current' ? '기준' : '비교';
-  return <tr>
+  return <tr className={`cmp-${kind}`}>
     <th scope="row">{kind === 'current' ? <>{group.label}<small>{group.currency} · 전환 정의 {group.conversion_definition || '미지정'}</small></> : null}</th>
-    <td>{name} {range}</td>
+    <td><strong>{name}</strong><small>{range}</small></td>
     {window.summary ? <SummaryCells summary={window.summary} currency={group.currency} />
-      : <td colSpan={9} className="error-text">{statusNames[window.status] || '계산하지 않음'} — {window.note}</td>}
+      : <td colSpan={9} className={window.status === 'empty' ? 'subtle' : 'error-text'}>{statusNames[window.status] || '계산하지 않음'} — {window.note}</td>}
     <td>
       {window.summary && <>{window.units}{window.daily_days > 0 && ` · ${window.daily_days}일`}<small>{sourceText(window)}</small>
         {unavailableReasons(window.summary).length > 0 && <small>{unavailableReasons(window.summary).join(' · ')}</small>}</>}
       {kind === 'current' && window.summary && Object.keys(group.change).length > 0 &&
         <small>비교 대비 변화(%p) — {(Object.keys(group.change) as (keyof typeof ratioNames)[]).map(key => `${ratioNames[key]} ${Number(group.change[key]) > 0 ? '+' : ''}${group.change[key]}`).join(' · ')}</small>}
       {kind === 'current' && window.status === 'ok' && onImprove && report.group_by !== 'all' && report.group_by !== 'edition' &&
-        <button onClick={() => onImprove(group, report)}>대체 문구 작성</button>}
+        <button className="primary" onClick={() => onImprove(group, report)}>대체 문구 작성</button>}
     </td>
   </tr>;
 }
@@ -37,7 +37,7 @@ function Report({ title, report, onImprove }: { title: string; report: Analysis;
     <h3>{title}</h3>
     <p className="preserve">기준 기간 {report.current.start} ~ {report.current.end} · 비교 기간 {report.previous.start} ~ {report.previous.end} · 범위 {report.scope === 'book' ? '같은 교재의 모든 캠페인' : '이 캠페인'}</p>
     {report.groups.length === 0 ? <p className="subtle">두 기간 모두 등록된 데이터가 없습니다.</p> :
-      <div className="block-list"><table>
+      <div className="table-wrap"><table className="metrics">
         <thead><tr><th scope="col">구분</th><th scope="col">기간</th><MetricsHead /><th scope="col">단위 · 출처 · 변화</th></tr></thead>
         <tbody>{report.groups.map(group => <FragmentRows key={`${group.label}|${group.currency}|${group.conversion_definition}`} group={group} report={report} onImprove={onImprove} />)}</tbody>
       </table></div>}
@@ -102,7 +102,7 @@ export function AdAnalysis({ campaignId, request, refresh }: { campaignId: strin
   return (
     <section aria-labelledby="ad-analysis-title" className="spaced-section">
       <h2 id="ad-analysis-title">지표와 비교</h2>
-      {overview.rows === 0 ? <p className="subtle">등록된 광고 성과가 없습니다. 위에서 파일을 가져와 주세요.</p> : <>
+      {overview.rows === 0 ? <p className="empty">등록된 광고 성과가 없습니다. 위에서 파일을 고르고 미리보기를 확인한 뒤 확정해 주세요.</p> : <>
         <p className="subtle">등록된 기간 {overview.start} ~ {overview.end} · {overview.rows}행. 지표는 앱이 합계로 계산하며 모델은 계산하지 않습니다.</p>
         <div className="form-row">
           <label>보기<select value={mode} onChange={event => setMode(event.target.value as 'weekly' | 'custom')}>
@@ -119,7 +119,7 @@ export function AdAnalysis({ campaignId, request, refresh }: { campaignId: strin
           <label>기준 종료<input type="date" value={dates.end} onChange={event => setDates({ ...dates, end: event.target.value })} /></label>
           <label>비교 시작(비우면 직전 같은 길이)<input type="date" value={dates.compare_start} onChange={event => setDates({ ...dates, compare_start: event.target.value })} /></label>
           <label>비교 종료<input type="date" value={dates.compare_end} onChange={event => setDates({ ...dates, compare_end: event.target.value })} /></label>
-          <button className="align-end" disabled={!dates.start || !dates.end} onClick={() => void runCustom()}>비교 보기</button>
+          <button className="primary align-end" disabled={!dates.start || !dates.end} onClick={() => void runCustom()}>비교 보기</button>
         </div>}
       </>}
       {error && <p role="alert" className="error-text">{error}</p>}
