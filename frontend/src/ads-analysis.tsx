@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import type { Analysis, Group, Weekly, Window } from './ads-types';
 import { MetricsHead, ratioNames, statusNames, SummaryCells, unavailableReasons } from './ads-metrics';
@@ -7,9 +7,19 @@ import type { DraftDetail } from './editorial-types';
 type Overview = { start: string | null; end: string | null; rows: number };
 type Scope = 'campaign' | 'book';
 type Improvement = (group: Group, report: Analysis) => void;
+type Result<T> = { key: string; data?: T; error?: string };
 
 function sourceText(window: Window) {
   return window.sources.map(source => `${source.filename}(${source.sha.slice(0, 8)}) ${source.rows.join(', ')}행`).join(' / ');
+}
+
+function changeText(group: Group) {
+  return (Object.keys(group.change) as (keyof typeof ratioNames)[]).map(key => {
+    const value = Number(group.change[key]);
+    const sign = value > 0 ? '+' : '';
+    const delta = key === 'cpc' ? `${value.toLocaleString('ko-KR')} ${group.currency}` : `${group.change[key]}%p`;
+    return `${ratioNames[key]} ${sign}${delta}`;
+  }).join(' · ');
 }
 
 function WindowRows({ group, report, kind, onImprove }: { group: Group; report: Analysis; kind: 'current' | 'previous'; onImprove?: Improvement }) {
@@ -17,7 +27,11 @@ function WindowRows({ group, report, kind, onImprove }: { group: Group; report: 
   const range = `${window.start} ~ ${window.end}`;
   const name = kind === 'current' ? '기준' : '비교';
   return <tr className={`cmp-${kind}`}>
-    <th scope="row">{kind === 'current' ? <>{group.label}<small>{group.currency} · 전환 정의 {group.conversion_definition || '미지정'}</small></> : null}</th>
+    <th scope="row">{kind === 'current' && <>
+      {group.label}<small>{group.currency} · 전환 정의 {group.conversion_definition || '미지정'}</small>
+      {window.status === 'ok' && onImprove && (report.group_by === 'creative' || report.group_by === 'channel') &&
+        <button className="primary" onClick={() => onImprove(group, report)}>대체 문구 작성</button>}
+    </>}</th>
     <td><strong>{name}</strong><small>{range}</small></td>
     {window.summary ? <SummaryCells summary={window.summary} currency={group.currency} />
       : <td colSpan={9} className={window.status === 'empty' ? 'subtle' : 'error-text'}>{statusNames[window.status] || '계산하지 않음'} — {window.note}</td>}
@@ -25,9 +39,7 @@ function WindowRows({ group, report, kind, onImprove }: { group: Group; report: 
       {window.summary && <>{window.units}{window.daily_days > 0 && ` · ${window.daily_days}일`}<small>{sourceText(window)}</small>
         {unavailableReasons(window.summary).length > 0 && <small>{unavailableReasons(window.summary).join(' · ')}</small>}</>}
       {kind === 'current' && window.summary && Object.keys(group.change).length > 0 &&
-        <small>비교 대비 변화(%p) — {(Object.keys(group.change) as (keyof typeof ratioNames)[]).map(key => `${ratioNames[key]} ${Number(group.change[key]) > 0 ? '+' : ''}${group.change[key]}`).join(' · ')}</small>}
-      {kind === 'current' && window.status === 'ok' && onImprove && report.group_by !== 'all' && report.group_by !== 'edition' &&
-        <button className="primary" onClick={() => onImprove(group, report)}>대체 문구 작성</button>}
+        <small>비교 대비 변화 — {changeText(group)}</small>}
     </td>
   </tr>;
 }
@@ -53,38 +65,53 @@ function FragmentRows(props: { group: Group; report: Analysis; onImprove?: Impro
 }
 
 export function AdAnalysis({ campaignId, request, refresh }: { campaignId: string; request: RequestApi; refresh: number }) {
-  const [overview, setOverview] = useState<Overview>();
+  const [overviewResult, setOverviewResult] = useState<Result<Overview>>();
   const [mode, setMode] = useState<'weekly' | 'custom'>('weekly');
   const [scope, setScope] = useState<Scope>('campaign');
   const [groupBy, setGroupBy] = useState<Analysis['group_by']>('creative');
   const [weekOf, setWeekOf] = useState('');
   const [dates, setDates] = useState({ start: '', end: '', compare_start: '', compare_end: '' });
-  const [weekly, setWeekly] = useState<Weekly>();
-  const [custom, setCustom] = useState<Analysis>();
+  const [customQuery, setCustomQuery] = useState<{ url: string; attempt: number }>();
+  const customAttempt = useRef(0);
+  const [reportResult, setReportResult] = useState<Result<Weekly | Analysis>>();
   const [error, setError] = useState('');
   const path = `${campaignApi(campaignId)}/ads`;
+  const overviewUrl = `${path}/overview?scope=${scope}`;
+  const overviewKey = `${overviewUrl}#${refresh}`;
+  const overview = overviewResult?.key === overviewKey ? overviewResult.data : undefined;
+  const reportUrl = mode === 'weekly'
+    ? `${path}/weekly?${new URLSearchParams({ ...(weekOf ? { week_of: weekOf } : {}), scope })}`
+    : customQuery?.url;
+  const reportKey = `${reportUrl}#${refresh}#${customQuery?.attempt ?? 0}`;
+  const currentReport = reportResult?.key === reportKey ? reportResult : undefined;
 
   useEffect(() => {
-    void request<Overview>(`${path}/overview`).then(value => {
-      setOverview(value);
-      setWeekOf(current => current || value.end || '');
-    }).catch(failure => setError(errorMessage(failure)));
-  }, [path, request, refresh]);
+    const controller = new AbortController();
+    void request<Overview>(overviewUrl, { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setOverviewResult({ key: overviewKey, data }); })
+      .catch(failure => { if (!controller.signal.aborted) setOverviewResult({ key: overviewKey, error: errorMessage(failure) }); });
+    return () => controller.abort();
+  }, [overviewUrl, overviewKey, request]);
 
   useEffect(() => {
-    if (mode !== 'weekly' || !overview?.rows) return;
-    setError('');
-    void request<Weekly>(`${path}/weekly?${new URLSearchParams({ ...(weekOf ? { week_of: weekOf } : {}), scope })}`)
-      .then(setWeekly).catch(failure => setError(errorMessage(failure)));
-  }, [mode, overview, path, request, scope, weekOf, refresh]);
+    if (!reportUrl) return;
+    const controller = new AbortController();
+    void request<Weekly | Analysis>(reportUrl, { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setReportResult({ key: reportKey, data }); })
+      .catch(failure => { if (!controller.signal.aborted) setReportResult({ key: reportKey, error: errorMessage(failure) }); });
+    return () => controller.abort();
+  }, [reportUrl, reportKey, request]);
 
-  async function runCustom() {
+  function runCustom() {
     setError('');
-    try {
-      const query = new URLSearchParams({ start: dates.start, end: dates.end, group_by: groupBy, scope });
-      if (dates.compare_start && dates.compare_end) { query.set('compare_start', dates.compare_start); query.set('compare_end', dates.compare_end); }
-      setCustom(await request<Analysis>(`${path}/analysis?${query}`));
-    } catch (failure) { setError(errorMessage(failure)); }
+    const query = new URLSearchParams({ start: dates.start, end: dates.end, group_by: groupBy, scope });
+    if (dates.compare_start) { query.set('compare_start', dates.compare_start); query.set('compare_end', dates.compare_end); }
+    setCustomQuery({ url: `${path}/analysis?${query}`, attempt: ++customAttempt.current });
+  }
+
+  function changeDate(field: keyof typeof dates, value: string) {
+    setDates(current => ({ ...current, [field]: value }));
+    setCustomQuery(undefined);
   }
 
   async function improve(group: Group, report: Analysis) {
@@ -98,37 +125,38 @@ export function AdAnalysis({ campaignId, request, refresh }: { campaignId: strin
     } catch (failure) { setError(errorMessage(failure)); }
   }
 
-  if (!overview) return <p role={error ? 'alert' : 'status'}>{error || '광고 성과를 불러오는 중입니다.'}</p>;
+  const overviewError = overviewResult?.key === overviewKey ? overviewResult.error : undefined;
+  const report = currentReport?.data;
   return (
     <section aria-labelledby="ad-analysis-title" className="spaced-section">
       <h2 id="ad-analysis-title">지표와 비교</h2>
-      {overview.rows === 0 ? <p className="empty">등록된 광고 성과가 없습니다. 위에서 파일을 고르고 미리보기를 확인한 뒤 확정해 주세요.</p> : <>
-        <p className="subtle">등록된 기간 {overview.start} ~ {overview.end} · {overview.rows}행. 지표는 앱이 합계로 계산하며 모델은 계산하지 않습니다.</p>
+      {overview?.rows === 0 && <p className="empty">이 범위에 등록된 광고 성과가 없습니다.</p>}
+      {!!overview?.rows && <p className="subtle">등록된 기간 {overview.start} ~ {overview.end} · {overview.rows}행. 지표는 앱이 합계로 계산하며 모델은 계산하지 않습니다.</p>}
         <div className="form-row">
           <label>보기<select value={mode} onChange={event => setMode(event.target.value as 'weekly' | 'custom')}>
             <option value="weekly">주간 요약(월~일, 직전 주와 비교)</option><option value="custom">기간 직접 지정</option></select></label>
-          <label>범위<select value={scope} onChange={event => setScope(event.target.value as Scope)}>
+          <label>범위<select value={scope} onChange={event => { setScope(event.target.value as Scope); setWeekOf(''); setCustomQuery(undefined); }}>
             <option value="campaign">이 캠페인</option><option value="book">같은 교재의 모든 캠페인</option></select></label>
           {mode === 'weekly'
-            ? <label>주간 기준일(해당 주 월~일)<input type="date" value={weekOf} onChange={event => setWeekOf(event.target.value)} /></label>
-            : <label>묶음<select value={groupBy} onChange={event => setGroupBy(event.target.value as Analysis['group_by'])}>
+            ? <label>주간 기준일(해당 주 월~일)<input type="date" value={weekOf || overview?.end || ''} onChange={event => setWeekOf(event.target.value)} /></label>
+            : <label>묶음<select value={groupBy} onChange={event => { setGroupBy(event.target.value as Analysis['group_by']); setCustomQuery(undefined); }}>
               <option value="creative">소재별</option><option value="channel">채널별</option><option value="edition">교재 판본별</option><option value="all">전체</option></select></label>}
         </div>
         {mode === 'custom' && <div className="form-row">
-          <label>기준 시작<input type="date" value={dates.start} onChange={event => setDates({ ...dates, start: event.target.value })} /></label>
-          <label>기준 종료<input type="date" value={dates.end} onChange={event => setDates({ ...dates, end: event.target.value })} /></label>
-          <label>비교 시작(비우면 직전 같은 길이)<input type="date" value={dates.compare_start} onChange={event => setDates({ ...dates, compare_start: event.target.value })} /></label>
-          <label>비교 종료<input type="date" value={dates.compare_end} onChange={event => setDates({ ...dates, compare_end: event.target.value })} /></label>
-          <button className="primary align-end" disabled={!dates.start || !dates.end} onClick={() => void runCustom()}>비교 보기</button>
+          <label>기준 시작<input type="date" value={dates.start} onChange={event => changeDate('start', event.target.value)} /></label>
+          <label>기준 종료<input type="date" value={dates.end} onChange={event => changeDate('end', event.target.value)} /></label>
+          <label>비교 시작(비우면 직전 같은 길이)<input type="date" value={dates.compare_start} onChange={event => changeDate('compare_start', event.target.value)} /></label>
+          <label>비교 종료<input type="date" value={dates.compare_end} onChange={event => changeDate('compare_end', event.target.value)} /></label>
+          <button className="primary align-end" disabled={!dates.start || !dates.end || Boolean(dates.compare_start) !== Boolean(dates.compare_end)} onClick={runCustom}>비교 보기</button>
         </div>}
+      {(overviewError || currentReport?.error || error) && <p role="alert" className="error-text">{overviewError || currentReport?.error || error}</p>}
+      {reportUrl && !currentReport && <p role="status">광고 성과를 불러오는 중입니다.</p>}
+      {report && 'empty' in report && !report.empty && <>
+        <Report title="주간 요약 — 전체" report={report.overall} />
+        <Report title="소재별" report={report.by_creative} onImprove={(group, report) => void improve(group, report)} />
+        <Report title="채널별" report={report.by_channel} />
       </>}
-      {error && <p role="alert" className="error-text">{error}</p>}
-      {mode === 'weekly' && weekly && !weekly.empty && <>
-        <Report title="주간 요약 — 전체" report={weekly.overall} />
-        <Report title="소재별" report={weekly.by_creative} onImprove={(group, report) => void improve(group, report)} />
-        <Report title="채널별" report={weekly.by_channel} />
-      </>}
-      {mode === 'custom' && custom && <Report title="기간 비교" report={custom} onImprove={(group, report) => void improve(group, report)} />}
+      {report && !('empty' in report) && <Report title="기간 비교" report={report} onImprove={(group, report) => void improve(group, report)} />}
     </section>
   );
 }

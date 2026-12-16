@@ -25,6 +25,7 @@ class Options(BaseModel):
     grain: Literal["daily", "period"] | None = None
     creative: Text = ""
     channel: Text = ""
+    account: Text = ""
     currency: Annotated[str, StringConstraints(strip_whitespace=True, max_length=3)] = ""
     timezone: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60, pattern=r"^[A-Za-z][A-Za-z0-9_+\-]*(/[A-Za-z0-9_+\-]+){0,2}$")] = "Asia/Seoul"
     conversion_definition: Text = ""
@@ -47,11 +48,11 @@ class Source(BaseModel):
 class Confirm(Source):
     fingerprint: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
     request_id: UUID
-    update_keys: list[Annotated[str, StringConstraints(max_length=1000)]] = Field(default_factory=list, max_length=5000)
+    update_keys: list[Annotated[str, StringConstraints(max_length=11000)]] = Field(default_factory=list, max_length=5000)
 
 
 class Choice(BaseModel):
-    key: Annotated[str, StringConstraints(max_length=1000)]
+    key: Annotated[str, StringConstraints(max_length=11000)]
     basis: Literal["daily", "period"]
     keep: list[Annotated[int, Field(gt=0)]] | None = Field(default=None, max_length=500)
 
@@ -116,8 +117,8 @@ def ads_router(catalog: Catalog, ads: Ads, access) -> APIRouter:
         return ads.imports(known(campaign_id))
 
     @router.get("/overview")
-    def overview(campaign_id: str):
-        return ads.overview(campaign_id)
+    def overview(campaign_id: str, scope: Literal["campaign", "book"] = "campaign"):
+        return ads.overview(campaign_id, scope)
 
     @router.get("/overlaps")
     def overlaps(campaign_id: str):

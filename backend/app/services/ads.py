@@ -32,14 +32,21 @@ def _plain(value: Decimal | None) -> str | None:
 
 def _dimensions(values: dict, profile: dict) -> dict:
     return {"grain": profile["grain"], "period_start": values["start"], "period_end": values["end"], "creative": values["creative"],
-            "channel": values["channel"], "currency": values["currency"], "conversion_definition": profile["conversion_definition"]}
+            "channel": values["channel"], "account": values["account"], "currency": values["currency"],
+            "conversion_definition": profile["conversion_definition"]}
 
 
 def row_key(values: dict, profile: dict) -> str:
-    """A media row ID wins. Otherwise the key is the unit, period, creative, channel, currency and conversion definition."""
+    """An external row ID is unique within its channel and account."""
     if values["row_id"]:
-        return f"id{SEP}{values['row_id']}"
-    return SEP.join(_dimensions(values, profile).values())
+        dimensions = ("media", values["channel"], values["account"], values["row_id"])
+    else:
+        dimensions = tuple(_dimensions(values, profile).values())
+    return json.dumps(dimensions, ensure_ascii=False, separators=(",", ":"))
+
+
+def _digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def _metric_text(values: dict) -> dict:
@@ -95,6 +102,7 @@ class Ads:
         grain = options.get("grain") or ("period" if mapping["start"] is not None and mapping["end"] is not None else "daily")
         profile = {
             "grain": grain, "creative": (options.get("creative") or "").strip(), "channel": (options.get("channel") or "").strip(),
+            "account": (options.get("account") or "").strip(),
             "currency": (options.get("currency") or "").strip().upper(),
             "timezone": (options.get("timezone") or "Asia/Seoul").strip(),
             "conversion_definition": (options.get("conversion_definition") or "").strip(),
@@ -102,10 +110,9 @@ class Ads:
         return table, mapping, profile
 
     @staticmethod
-    def _fingerprint(sha: str, table, mapping: dict, profile: dict) -> str:
-        """Identifies exactly what was previewed, so confirm cannot apply options the user has not seen."""
-        basis = {"sha": sha, "sheet": table.sheet, "encoding": table.encoding, "delimiter": table.delimiter, "profile": profile, "mapping": mapping}
-        return hashlib.sha256(json.dumps(basis, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    def _fingerprint(campaign_id, sha, filename, table, mapping, profile, entries, overlaps) -> str:
+        rows = [(entry["key"], entry["status"], entry["version"]) for entry in entries]
+        return _digest((campaign_id, sha, filename, table.sheet, table.encoding, table.delimiter, mapping, profile, rows, overlaps))
 
     @staticmethod
     def _mapping_problems(mapping: dict, profile: dict) -> list[str]:
@@ -124,15 +131,19 @@ class Ads:
         entries = []
         by_key: dict[str, list[dict]] = defaultdict(list)
         for item in parsed:
-            entry = {"item": item, "status": "error" if item.errors else None, "messages": list(item.errors), "previous": None, "key": None}
+            entry = {"item": item, "status": "error" if item.errors else None, "messages": list(item.errors),
+                     "previous": None, "key": None, "version": None}
             if not item.errors:
                 entry["key"] = row_key(item.values, profile)
                 by_key[entry["key"]].append(entry)
             entries.append(entry)
         for key, group in by_key.items():
             values = group[0]["item"].values
-            clash = any(other["item"].values[metric] != values[metric] for other in group[1:] for metric in METRICS)
+            row = stored.get(key)
+            clash = any(other["item"].values != values for other in group[1:])
             for position, entry in enumerate(group):
+                if row is not None:
+                    entry["version"] = row["import_id"]
                 if clash:
                     entry["status"] = "conflict"
                     entry["messages"].append("같은 행이 파일 안에 서로 다른 값으로 여러 번 있습니다.")
@@ -141,7 +152,6 @@ class Ads:
                     entry["messages"].append("같은 행이 파일 안에 반복됩니다. 첫 행만 사용합니다.")
             if clash:
                 continue
-            row = stored.get(key)
             if row is None:
                 group[0]["status"] = "add"
             elif any(row[name] != value for name, value in _dimensions(values, profile).items()):
@@ -175,6 +185,7 @@ class Ads:
         problems = self._mapping_problems(mapping, profile)
         parsed = [] if problems else normalise(table, mapping, profile)
         with connection(self.database) as db:
+            db.execute("BEGIN")
             if db.execute("SELECT 1 FROM campaigns WHERE id = ?", (campaign_id,)).fetchone() is None:
                 raise KeyError(campaign_id)
             entries = self._classify(db, campaign_id, parsed, profile)
@@ -192,7 +203,7 @@ class Ads:
             shown.append({
                 "source_row": item.source_row, "raw": [item.raw[name] for name in table.header], "status": entry["status"],
                 "key": entry["key"], "messages": entry["messages"], "previous": entry["previous"],
-                "values": None if item.errors else {key: values[key] for key in ("start", "end", "creative", "channel", "currency")} | _metric_text(values),
+                "values": None if item.errors else {key: values[key] for key in ("start", "end", "creative", "channel", "account", "currency")} | _metric_text(values),
             })
         return {
             "file": {"sha": sha, "filename": filename, "format": table.format, "sheets": table.sheets, "sheet": table.sheet,
@@ -202,7 +213,7 @@ class Ads:
             "period": {"start": min(dates), "end": max(dates)} if dates else None,
             "counts": counts, "total": len(entries), "new_overlaps": overlaps, "shown": len(shown), "rows": shown, "applied": False,
             "update_keys": [entry["key"] for entry in entries if entry["status"] == "update"],
-            "fingerprint": self._fingerprint(sha, table, mapping, profile),
+            "fingerprint": self._fingerprint(campaign_id, sha, filename, table, mapping, profile, entries, overlaps),
             "missing": {key: sum(values[key] is None for values in good) for key in METRICS},
         }
 
@@ -210,8 +221,6 @@ class Ads:
     def confirm(self, campaign_id: str, sha: str, filename: str, options: dict, update_keys: list[str], *,
                 fingerprint: str, request_id: str) -> dict:
         table, mapping, profile = self._load(sha, filename, options)
-        if fingerprint != self._fingerprint(sha, table, mapping, profile):
-            raise Conflict("미리보기 이후 프로필이나 열 매핑이 바뀌었습니다. 다시 미리보기로 확인한 뒤 확정해 주세요.")
         problems = self._mapping_problems(mapping, profile)
         if problems:
             raise Conflict(problems[0])
@@ -219,33 +228,39 @@ class Ads:
             raise Conflict("행이 너무 많아 일부만 읽혔습니다. 파일을 나누어 가져와 주세요.")
         parsed = normalise(table, mapping, profile)
         import_id = request_id
+        selected = set(update_keys)
+        confirmation = _digest((filename, mapping, profile, table.sheet, table.encoding, table.delimiter, fingerprint, sorted(selected)))
         with transaction(self.database) as db:  # all rows or none: a failure rolls the whole import back
             if db.execute("SELECT 1 FROM campaigns WHERE id = ?", (campaign_id,)).fetchone() is None:
                 raise KeyError(campaign_id)
             done = db.execute("SELECT * FROM ad_imports WHERE id = ?", (import_id,)).fetchone()
             if done is not None:  # the same confirmation retried after a lost response: report the stored outcome
-                if done["campaign_id"] != campaign_id or done["file_sha"] != sha:
+                if (done["campaign_id"] != campaign_id or done["file_sha"] != sha
+                        or (done["confirmation"] is not None and done["confirmation"] != confirmation)):
                     raise Conflict("이미 사용한 확정 요청입니다. 미리보기를 다시 열어 주세요.")
                 return {"import_id": import_id, "applied": True, "repeated": True, "counts": {
                     "add": done["added"], "update": done["updated"], "duplicate": done["duplicates"], "conflict": done["conflicts"], "error": done["errors"]}}
             entries = self._classify(db, campaign_id, parsed, profile)
-            if set(update_keys) - {entry["key"] for entry in entries if entry["status"] == "update"}:
-                raise Conflict("미리보기 이후 등록된 데이터가 바뀌었습니다. 미리보기를 다시 확인해 주세요.")
+            overlaps = self._new_overlaps(db, campaign_id, entries, profile)
+            if fingerprint != self._fingerprint(campaign_id, sha, filename, table, mapping, profile, entries, overlaps):
+                raise Conflict("미리보기 이후 프로필이나 등록된 광고 데이터가 바뀌었습니다. 미리보기를 다시 확인해 주세요.")
+            if selected - {entry["key"] for entry in entries if entry["status"] == "update"}:
+                raise Conflict("미리보기에 없는 수정 대상입니다. 수정할 행을 다시 선택해 주세요.")
             counts = dict.fromkeys(COUNTS, 0)
             todo = []
             for entry in entries:
                 status = entry["status"]
-                if status == "update" and entry["key"] not in update_keys:
+                if status == "update" and entry["key"] not in selected:
                     status = "duplicate"  # the user did not select this correction; the registered row stays
                 counts[status] += 1
                 if status in {"add", "update"}:
                     todo.append((status, entry))
             db.execute(
                 """INSERT INTO ad_imports (id, campaign_id, filename, file_sha, format, sheet, encoding, delimiter, profile, added, updated,
-                   duplicates, conflicts, errors, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   duplicates, conflicts, errors, created_at, confirmation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (import_id, campaign_id, filename, sha, table.format, table.sheet, table.encoding, table.delimiter,
                  json.dumps({**profile, "mapping": mapping}, ensure_ascii=False), counts["add"], counts["update"], counts["duplicate"],
-                 counts["conflict"], counts["error"], now()),
+                 counts["conflict"], counts["error"], now(), confirmation),
             )
             for status, entry in todo:
                 self._write_row(db, campaign_id, import_id, status, entry, profile)
@@ -259,11 +274,11 @@ class Ads:
         if status == "add":
             dims = _dimensions(values, profile)
             row_id = db.execute(
-                """INSERT INTO ad_rows (campaign_id, row_key, external_id, grain, period_start, period_end, creative, channel, currency,
+                """INSERT INTO ad_rows (campaign_id, row_key, external_id, grain, period_start, period_end, creative, channel, account, currency,
                    conversion_definition, timezone, impressions, clicks, cost, conversions, revenue, import_id, source_row, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                 (campaign_id, entry["key"], values["row_id"], dims["grain"], dims["period_start"], dims["period_end"], dims["creative"],
-                 dims["channel"], dims["currency"], dims["conversion_definition"], profile["timezone"], *metrics.values(),
+                 dims["channel"], dims["account"], dims["currency"], dims["conversion_definition"], profile["timezone"], *metrics.values(),
                  import_id, item.source_row, stamp, stamp),
             ).fetchone()[0]
         else:
@@ -281,7 +296,7 @@ class Ads:
     def imports(self, campaign_id: str) -> list[dict]:
         with connection(self.database) as db:
             rows = db.execute("SELECT * FROM ad_imports WHERE campaign_id = ? ORDER BY created_at DESC, id", (campaign_id,)).fetchall()
-        return [{**dict(row), "profile": json.loads(row["profile"])} for row in rows]
+        return [{key: row[key] for key in row.keys() if key != "confirmation"} | {"profile": json.loads(row["profile"])} for row in rows]
 
     # ---- stored rows and overlaps ---------------------------------------------------------------------------------------
     @staticmethod
@@ -335,6 +350,7 @@ class Ads:
             sample = group[0]
             result.append({
                 "key": info["key"], "creative": sample["creative"], "channel": sample["channel"], "currency": sample["currency"],
+                "account": sample["account"],
                 "conversion_definition": sample["conversion_definition"],
                 "start": min(r["period_start"] for r in group), "end": max(r["period_end"] for r in group),
                 "basis": info["basis"], "state": info["state"], "options": sorted({r["grain"] for r in group}),
@@ -388,13 +404,80 @@ class Ads:
 
     def _effective(self, db, campaign_ids: list[str]):
         usable, everything, held = [], [], set()
+        chosen, excluded = set(), set()
         for campaign_id in campaign_ids:
             rows = self._rows(db, [campaign_id])
             effective, infos = self._clusters(rows, self._choices(db, campaign_id))
             usable += effective
             everything += rows
             held |= {(campaign_id, info["series"]) for info in infos if info["state"] != "resolved"}
+            for info in infos:
+                if info["state"] == "resolved":
+                    kept = {row["id"] for row in info["kept"]}
+                    chosen.update(kept)
+                    excluded.update(row["id"] for row in info["group"] if row["id"] not in kept)
+        if len(campaign_ids) > 1 and everything:
+            groups = self._book_observations(db, everything, campaign_ids)
+            rows = {row["id"]: row for row in everything}
+            series = {row_id: (row["campaign_id"], calc.series_key(row)) for row_id, row in rows.items()}
+            included = {row["id"] for row in usable}
+            book_held = set()
+            usable = []
+            for representative, copies in groups.items():
+                if (copies & chosen and copies & excluded) or any(series[row_id] in held for row_id in copies):
+                    book_held.add(series[representative])
+                elif copies & included and not copies & excluded:
+                    usable.append(rows[representative])
+            everything = [rows[row_id] for row_id in groups]
+            held |= book_held
         return usable, everything, held
+
+    @staticmethod
+    def _book_observations(db, rows: list[dict], campaign_ids: list[str]) -> dict[int, set[int]]:
+        """Collapse copies of the same source observation while keeping each campaign's history."""
+        by_id = {row["id"]: row for row in rows}
+        parents = {row_id: row_id for row_id in by_id}
+        by_source, by_media, versions = {}, {}, {}
+
+        def root(row_id):
+            while parents[row_id] != row_id:
+                parents[row_id] = parents[parents[row_id]]
+                row_id = parents[row_id]
+            return row_id
+
+        def link(index, key, row_id):
+            peer = index.setdefault(key, row_id)
+            parents[root(row_id)] = root(peer)
+
+        observations = {
+            row_id: (row["row_key"], calc.series_key(row), row["grain"], row["period_start"], row["period_end"], row["timezone"])
+            for row_id, row in by_id.items()
+        }
+        for row_id, row in by_id.items():
+            if row["external_id"] and row["channel"] and row["account"]:
+                link(by_media, observations[row_id], row_id)
+
+        marks = ",".join("?" * len(campaign_ids))
+        for version in db.execute(
+            f"""SELECT v.id, v.row_id, v.source_row, v.action, v.metrics, i.file_sha, i.sheet
+                FROM ad_row_versions v JOIN ad_imports i ON i.id = v.import_id
+                WHERE i.campaign_id IN ({marks}) ORDER BY v.id""", campaign_ids
+        ):
+            row_id = version["row_id"]
+            source = (version["file_sha"], version["sheet"], version["source_row"], version["metrics"])
+            link(by_source, (observations[row_id], source), row_id)
+            # An explicit correction takes precedence over a later copy of the original report.
+            revised = version["action"] == "update"
+            versions[row_id] = (revised, version["id"] if revised else -version["id"])
+
+        representatives, copies = {}, defaultdict(set)
+        for row_id in by_id:
+            group = root(row_id)
+            copies[group].add(row_id)
+            chosen = representatives.get(group)
+            if chosen is None or versions.get(row_id, (False, 0)) > versions.get(chosen, (False, 0)):
+                representatives[group] = row_id
+        return {representative: copies[group] for group, representative in representatives.items()}
 
     @staticmethod
     def _unit_label(rows: list[dict]) -> str:
@@ -418,7 +501,7 @@ class Ads:
         blocked = [row for row in everything if (row["campaign_id"], calc.series_key(row)) in held and row["period_start"] <= end and row["period_end"] >= start]
         status, note = "ok", ""
         if blocked:
-            status, note = "pending", "일별 행과 기간 집계가 겹쳐 집계 기준을 선택할 때까지 합산을 보류했습니다."
+            status, note = "pending", "겹치는 광고 기록의 집계 기준을 확인할 때까지 합산을 보류했습니다."
         elif partial:
             status, note = "partial", f"기준 기간 경계에 걸친 기간 집계 {len(partial)}행이 있어 수치를 계산하지 않았습니다. 일별 자료를 추가하거나 기간을 집계 범위에 맞춰 주세요."
         elif not inside:
@@ -439,8 +522,12 @@ class Ads:
             except OverflowError:
                 raise Conflict("비교 기간을 계산할 수 없는 날짜입니다. 기간을 확인해 주세요.") from None
         with connection(self.database) as db:
-            usable, everything, held = self._effective(db, self._scope(db, campaign_id, scope))
+            db.execute("BEGIN")
+            data = self._effective(db, self._scope(db, campaign_id, scope))
+        return self._report(data, start, end, compare_start, compare_end, group_by, scope)
 
+    def _report(self, data, start, end, compare_start, compare_end, group_by, scope) -> dict:
+        usable, everything, held = data
         def label(row: dict) -> str:
             return {"creative": row["creative"], "channel": row["channel"] or "(채널 미지정)", "edition": row["edition"], "all": "전체"}[group_by]
 
@@ -472,26 +559,32 @@ class Ads:
 
     def weekly(self, campaign_id: str, week_of: str | None, scope: str) -> dict:
         with connection(self.database) as db:
-            ids = self._scope(db, campaign_id, scope)
-            latest = db.execute(f"SELECT max(period_end) FROM ad_rows WHERE campaign_id IN ({','.join('?' * len(ids))})", ids).fetchone()[0]
+            db.execute("BEGIN")
+            data = self._effective(db, self._scope(db, campaign_id, scope))
+        latest = max((row["period_end"] for row in data[1]), default=None)
         if week_of is None and latest is None:
             return {"empty": True}
         try:
             start, end = calc.week_bounds(date.fromisoformat(week_of or latest))
-            (start - timedelta(days=7)).isoformat()
+            compare_start = (start - timedelta(days=7)).isoformat()
+            compare_end = (start - timedelta(days=1)).isoformat()
         except OverflowError:
             raise Conflict("주간 기준일을 확인해 주세요.") from None
-        window = {"start": start.isoformat(), "end": end.isoformat(), "compare_start": (start - timedelta(days=7)).isoformat(),
-                  "compare_end": (start - timedelta(days=1)).isoformat(), "scope": scope}
-        return {"empty": False, **{name: self.analysis(campaign_id, group_by=group, **window)
+        return {"empty": False, **{name: self._report(data, start.isoformat(), end.isoformat(), compare_start, compare_end, group, scope)
                                    for name, group in (("overall", "all"), ("by_creative", "creative"), ("by_channel", "channel"))}}
 
-    def overview(self, campaign_id: str) -> dict:
+    def overview(self, campaign_id: str, scope: str) -> dict:
         with connection(self.database) as db:
-            if db.execute("SELECT 1 FROM campaigns WHERE id = ?", (campaign_id,)).fetchone() is None:
-                raise KeyError(campaign_id)
-            row = db.execute("SELECT min(period_start), max(period_end), count(*) FROM ad_rows WHERE campaign_id = ?", (campaign_id,)).fetchone()
-        return {"start": row[0], "end": row[1], "rows": row[2]}
+            db.execute("BEGIN")
+            ids = self._scope(db, campaign_id, scope)
+            if len(ids) == 1:
+                dates = db.execute("SELECT min(period_start), max(period_end), count(*) FROM ad_rows WHERE campaign_id = ?", ids).fetchone()
+                return {"start": dates[0], "end": dates[1], "rows": dates[2]}
+            rows = self._rows(db, ids)
+            keep = self._book_observations(db, rows, ids)
+            rows = [row for row in rows if row["id"] in keep]
+        return {"start": min((row["period_start"] for row in rows), default=None),
+                "end": max((row["period_end"] for row in rows), default=None), "rows": len(rows)}
 
     # ---- follow-up writing -----------------------------------------------------------------------------------------------
     def improve(self, campaign_id: str, *, label: str, group_by: str, currency: str, conversion_definition: str, start: str, end: str,

@@ -31,7 +31,7 @@ export function AdOverlaps({ campaignId, request, overlaps, onChanged }: {
       {error && <p role="alert" className="error-text">{error}</p>}
       {overlaps.map(item => <div key={item.key} className="fact-row">
         <h3>{item.creative} · {item.start} ~ {item.end}</h3>
-        <p className="subtle">{item.channel || '채널 미지정'} · {item.currency} · 전환 정의 {item.conversion_definition || '미지정'}</p>
+        <p className="subtle">{item.channel || '채널 미지정'}{item.account && ` · 계정 ${item.account}`} · {item.currency} · 전환 정의 {item.conversion_definition || '미지정'}</p>
         <p role="status" className={item.state === 'resolved' ? undefined : 'error-text'}>
           {states[item.state]}{item.basis && item.state === 'resolved' && ` — ${grainNames[item.basis]}만 사용`}
         </p>
@@ -49,10 +49,12 @@ export function AdOverlaps({ campaignId, request, overlaps, onChanged }: {
             <td>{row.cost ?? '누락'}</td><td>{row.conversions ?? '누락'}</td><td>{row.revenue ?? '누락'}</td>
           </tr>)}</tbody>
         </table></div>
-        <div className="actions">
+        <div className="actions overlap-options">
           {item.options.map(basis => <div key={basis}>
-            <table><thead><tr><th scope="col">{grainNames[basis]} 합계</th><MetricsHead /></tr></thead>
-              <tbody><tr><th scope="row">{item.totals[basis]?.rows}행</th>{item.totals[basis] && <SummaryCells summary={item.totals[basis]} currency={item.currency} />}</tr></tbody></table>
+            <div className="table-wrap" tabIndex={0} role="region" aria-label={`${grainNames[basis]} 합계`}>
+              <table><thead><tr><th scope="col">{grainNames[basis]} 합계</th><MetricsHead /></tr></thead>
+                <tbody><tr><th scope="row">{item.totals[basis]?.rows}행</th>{item.totals[basis] && <SummaryCells summary={item.totals[basis]} currency={item.currency} />}</tr></tbody></table>
+            </div>
             {item.needs_rows.includes(basis) && <p className="subtle">{grainNames[basis]}끼리도 기간이 겹칩니다. 위 표에서 서로 겹치지 않는 행을 골라 주세요.</p>}
             <button disabled={busy} aria-pressed={item.basis === basis} onClick={() => void choose(item.key, basis,
               item.needs_rows.includes(basis) ? (picks[item.key] ?? item.kept).filter(id => item.rows.some(row => row.id === id && row.grain === basis)) : undefined)}>

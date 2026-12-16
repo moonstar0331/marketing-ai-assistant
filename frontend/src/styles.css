@@ -252,11 +252,13 @@ td button { margin-top: .4rem; }
 .na { color: var(--ink-soft); font-style: italic; text-decoration: underline dotted; text-underline-offset: .25em; cursor: help; }
 .ratio { font-weight: 750; }
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: .6rem; }
+.overlap-options > div { flex: 1 1 32rem; min-width: 0; }
 table.metrics { min-width: 64rem; }
 table.metrics td { white-space: nowrap; }
 table.metrics td:last-child { white-space: normal; min-width: 14rem; }
 table.metrics td:nth-child(2) { white-space: normal; min-width: 7.5rem; }
 table.metrics tbody th[scope="row"] { min-width: 9.5rem; }
+.metrics th .primary { margin-top: .4rem; }
 .cmp-previous td, .cmp-previous th { color: var(--ink-soft); background: var(--card-alt); font-size: .84rem; }
 .cmp-current th, .cmp-current td { border-top: 2px solid var(--line-strong); }
 .stats { display: flex; flex-wrap: wrap; gap: .5rem; padding: 0; margin: .8rem 0; list-style: none; }

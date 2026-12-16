@@ -14,13 +14,14 @@ MAX_COLUMNS = 200
 ENCODINGS = ("utf-8-sig", "cp949")
 DELIMITERS = {",": "쉼표", ";": "세미콜론", "\t": "탭", "|": "세로선"}
 METRICS = ("impressions", "clicks", "cost", "conversions", "revenue")
-FIELDS = ("date", "start", "end", "creative", "channel", "currency", "row_id", *METRICS)
+FIELDS = ("date", "start", "end", "creative", "channel", "account", "currency", "row_id", *METRICS)
 SYNONYMS = {
     "date": ("날짜", "일자", "보고일", "date", "day", "reportingdate"),
     "start": ("시작일", "시작", "기간시작", "startdate", "start"),
     "end": ("종료일", "종료", "기간종료", "enddate", "end"),
     "creative": ("소재", "소재명", "광고소재", "creative", "creativename", "ad", "adname"),
     "channel": ("채널", "매체", "channel", "media", "source"),
+    "account": ("광고계정", "광고계정ID", "adaccount", "adaccountid", "accountid"),
     "currency": ("통화", "currency"),
     # A media row ID is never guessed: export columns such as "Ad ID" name the ad, repeat every day and would merge days.
     "impressions": ("노출", "노출수", "impressions", "impr"),
@@ -249,6 +250,7 @@ def normalise(table: Table, mapping: dict[str, int | None], profile: dict) -> li
             item.errors.append("소재가 비어 있습니다.")
         values["creative"] = creative
         values["channel"] = unicodedata.normalize("NFKC", pick("channel") or profile.get("channel") or "").strip()
+        values["account"] = unicodedata.normalize("NFKC", pick("account") or profile.get("account") or "").strip()
         currency = (pick("currency") or profile.get("currency") or "").strip().upper()
         if not re.fullmatch(r"[A-Z]{3}", currency):
             item.errors.append(f"통화 코드를 확인해 주세요 — {currency[:10] or '비어 있음'}")

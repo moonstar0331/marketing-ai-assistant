@@ -271,6 +271,55 @@ class AdsTests(unittest.TestCase):
         by_book = self.week(group_by="edition", scope="book")
         self.assertEqual([item["label"] for item in by_book["groups"]], ["2026년판"])
 
+    def test_book_scope_counts_copies_once_and_keeps_confirmed_correction(self):
+        self.confirm("advertising.csv")
+        first_path = self.path
+        key = self.preview("advertising-updated.csv")["update_keys"][0]
+        self.confirm("advertising-updated.csv", update_keys=[key])
+
+        second = self.call("POST", "/api/campaigns", {"book_title": "한걸음 수학", "edition": "2026년판", "title": "두 번째 캠페인"}, 201)["id"]
+        self.path = f"/api/campaigns/{second}/ads"
+        self.assertEqual(self.call("GET", self.path + "/overview?scope=book")["rows"], 4)
+        self.confirm("advertising-duplicate.csv")
+        self.assertEqual(self.group("BANNER-A")["summary"]["totals"], BASELINE)
+        self.assertEqual(self.group("BANNER-A", self.week(scope="book"))["summary"]["totals"], CORRECTED)
+
+        # A separate report with only the same creative label must still contribute.
+        second_report = b"date,creative,impressions,clicks,cost,conversions,revenue\n2026-11-03,BANNER-A,100,8,100,2,900\n"
+        self.confirm("other.csv", {"account": "별도 계정"}, data=second_report)
+        result = self.group("BANNER-A", self.week(scope="book"))["summary"]["totals"]
+        self.assertEqual((result["impressions"], result["clicks"]), (3100, 148))
+        self.path = first_path
+        self.assertEqual(self.group("BANNER-A")["summary"]["totals"], CORRECTED)
+
+    def test_external_ids_are_scoped_to_channel_and_ad_account(self):
+        text = "ID,날짜,소재,광고 계정 ID,노출,클릭\nrow-1,2026-11-03,A,1,100,10\nrow-1,2026-11-03,A,2,200,20\n"
+        data = text.encode()
+        mapping = {**self.preview("accounts.csv", data=data)["mapping"], "row_id": 0}
+        naver = {"mapping": mapping, "channel": "네이버"}
+        meta = {"mapping": mapping, "channel": "메타"}
+        self.assertEqual(self.confirm("accounts.csv", naver, data=data)["counts"]["add"], 2)
+        self.assertEqual(self.confirm("accounts.csv", meta, data=data)["counts"]["add"], 2)
+        self.assertEqual(self.preview("accounts.csv", naver, data=data)["counts"]["duplicate"], 2)
+
+        second = self.call("POST", "/api/campaigns", {"book_title": "한걸음 수학", "edition": "2026년판", "title": "두 번째 캠페인"}, 201)["id"]
+        self.path = f"/api/campaigns/{second}/ads"
+        self.confirm("accounts-cp949.csv", naver, data=text.encode("cp949"))
+        self.assertEqual(self.group("A", self.week(scope="book"))["summary"]["totals"]["impressions"], 600)
+
+    def test_book_scope_applies_overlap_choice_to_copied_daily_rows(self):
+        self.confirm("advertising.csv")
+        second = self.call("POST", "/api/campaigns", {"book_title": "한걸음 수학", "edition": "2026년판", "title": "두 번째 캠페인"}, 201)["id"]
+        self.path = f"/api/campaigns/{second}/ads"
+        self.confirm("advertising-duplicate.csv")
+        self.confirm("advertising.xlsx", {"sheet": "기간 집계"})
+        self.assertEqual(self.group("BANNER-A", self.week(scope="book"))["status"], "pending")
+        overlap = self.call("GET", self.path + "/overlaps")[0]
+        self.call("POST", self.path + "/overlaps", {"key": overlap["key"], "basis": "period"})
+        report = self.group("BANNER-A", self.week(scope="book"))
+        self.assertEqual(report["units"], "기간 집계 1행")
+        self.assertEqual(report["summary"]["totals"], BASELINE)
+
     def test_follow_up_writing_keeps_target_sources_and_period(self):
         self.confirm("advertising.csv")
         body = {"label": "BANNER-A", "group_by": "creative", "currency": "KRW", "conversion_definition": "구매 완료",
@@ -332,7 +381,19 @@ class AdsTests(unittest.TestCase):
         first = self.call("POST", self.path + "/confirm", body)
         again = self.call("POST", self.path + "/confirm", body)
         self.assertEqual((first["counts"], again["counts"], again["repeated"]), (again["counts"], first["counts"], True))
+        self.call("POST", self.path + "/confirm", changed, 409)
         self.assertEqual(self.tables()["ad_imports"], 1)
+
+    def test_confirmation_rejects_a_preview_of_a_previous_row_version(self):
+        self.confirm("advertising.csv")
+        key = self.preview("advertising-updated.csv")["update_keys"][0]
+        old_preview = self.body("advertising-updated.csv", update_keys=[key])
+        newer = sample_bytes("advertising-updated.csv").replace(b",90,22000,", b",100,24000,")
+        self.confirm("later.csv", update_keys=[key], data=newer)
+        before = self.tables()
+        self.call("POST", self.path + "/confirm", old_preview, 409)
+        self.assertEqual(self.tables(), before)
+        self.assertEqual(self.group("BANNER-A")["summary"]["totals"]["clicks"], 150)
 
     def test_ad_id_headers_and_duplicate_columns(self):
         text = "Day,Ad ID,Ad name,Impressions,Clicks,노출\n2026-11-02,77,배너,10,1,99\n2026-11-03,77,배너,20,2,99\n"
@@ -391,6 +452,31 @@ class AdsMigrationTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT title FROM campaigns").fetchone()[0], "기존 캠페인")
             self.assertEqual(db.execute("SELECT count(*) FROM ad_rows").fetchone()[0], 0)
         database.initialize(path)  # idempotent
+
+    def test_v4_ad_rows_keep_their_identity_and_versions(self):
+        from app.db import database
+
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "workspace.sqlite3"
+        with mock.patch.object(database, "SCHEMA_VERSION", 4):
+            database.initialize(path)
+        with database.transaction(path) as db:
+            db.execute("INSERT INTO books VALUES ('b', '교재')")
+            db.execute("INSERT INTO editions VALUES ('e', 'b', '2026', NULL)")
+            db.execute("INSERT INTO campaigns (id, edition_id, title, created_at) VALUES ('c', 'e', '캠페인', 'now')")
+            db.execute("""INSERT INTO ad_imports (id, campaign_id, filename, file_sha, format, profile, added, updated,
+                         duplicates, conflicts, errors, created_at) VALUES ('i', 'c', 'old.csv', 'sha', 'csv', '{}', 1, 0, 0, 0, 0, 'now')""")
+            db.execute("""INSERT INTO ad_rows (id, campaign_id, row_key, external_id, grain, period_start, period_end, creative,
+                         channel, currency, conversion_definition, timezone, clicks, import_id, source_row, created_at, updated_at)
+                         VALUES (1, 'c', 'id␟row-1', 'row-1', 'daily', '2026-11-03', '2026-11-03', '소재', '네이버', 'KRW',
+                         '', 'Asia/Seoul', '10', 'i', 2, 'now', 'now')""")
+            db.execute("""INSERT INTO ad_row_versions (row_id, import_id, source_row, action, metrics, raw, created_at)
+                         VALUES (1, 'i', 2, 'add', '{"clicks":"10"}', '{}', 'now')""")
+        database.initialize(path)
+        with connection(path) as db:
+            row = db.execute("SELECT * FROM ad_rows").fetchone()
+            self.assertEqual((row["id"], row["account"], row["clicks"]), (1, "", "10"))
+            self.assertEqual(json.loads(row["row_key"]), ["media", "네이버", "", "row-1"])
+            self.assertEqual(db.execute("SELECT import_id FROM ad_row_versions WHERE row_id = 1").fetchone()[0], "i")
 
 
 if __name__ == "__main__":

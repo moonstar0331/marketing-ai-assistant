@@ -3,14 +3,14 @@ import { campaignApi, errorMessage, jsonRequest, type RequestApi } from './api';
 import type { AdOptions, AdPreview, AdSource, ImportResult, Mapping, PreviewRow, RowStatus } from './ads-types';
 
 const roles: [string, string][] = [
-  ['date', '날짜(일별)'], ['start', '시작일(기간 집계)'], ['end', '종료일(기간 집계)'], ['creative', '소재'], ['channel', '채널'],
+  ['date', '날짜(일별)'], ['start', '시작일(기간 집계)'], ['end', '종료일(기간 집계)'], ['creative', '소재'], ['channel', '채널'], ['account', '광고 계정'],
   ['currency', '통화'], ['row_id', '매체 행 ID'], ['impressions', '노출'], ['clicks', '클릭'], ['cost', '광고비'],
   ['conversions', '전환'], ['revenue', '매출'],
 ];
 const statusNames: Record<RowStatus, string> = { add: '추가', update: '수정 대상', duplicate: '중복', conflict: '충돌', error: '오류' };
 const delimiters: Record<string, string> = { ',': '쉼표', ';': '세미콜론', '\t': '탭', '|': '세로선' };
 const metricNames = { impressions: '노출', clicks: '클릭', cost: '광고비', conversions: '전환', revenue: '매출' } as const;
-const blank: AdOptions = { creative: '', channel: '', currency: 'KRW', timezone: 'Asia/Seoul', conversion_definition: '' };
+const blank: AdOptions = { creative: '', channel: '', account: '', currency: 'KRW', timezone: 'Asia/Seoul', conversion_definition: '' };
 
 function changed(row: PreviewRow) {
   if (!row.previous || !row.values) return '';
@@ -140,6 +140,7 @@ export function AdImport({ campaignId, request, samples, onImported }: {
           <div className="form-row">
             <label>소재 이름(열이 없을 때)<input value={options.creative} maxLength={200} onChange={event => setOptions({ ...options, creative: event.target.value })} /></label>
             <label>채널(열이 없을 때)<input value={options.channel} maxLength={200} onChange={event => setOptions({ ...options, channel: event.target.value })} /></label>
+            <label>광고 계정(열이 없을 때)<input value={options.account} maxLength={200} onChange={event => setOptions({ ...options, account: event.target.value })} /></label>
             <label>통화(열이 없을 때)<input value={options.currency} maxLength={3} onChange={event => setOptions({ ...options, currency: event.target.value.toUpperCase() })} /></label>
           </div>
           <div className="form-row">

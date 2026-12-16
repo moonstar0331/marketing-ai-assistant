@@ -1,19 +1,19 @@
 export type Mapping = Record<string, number | null>;
 export type AdOptions = {
   sheet?: string | null; encoding?: string | null; delimiter?: string | null; grain?: 'daily' | 'period' | null;
-  creative: string; channel: string; currency: string; timezone: string; conversion_definition: string; mapping?: Mapping | null;
+  creative: string; channel: string; account: string; currency: string; timezone: string; conversion_definition: string; mapping?: Mapping | null;
 };
 export type AdSource = { sha: string; filename: string; size?: number };
 export type RowStatus = 'add' | 'update' | 'duplicate' | 'conflict' | 'error';
 export type Metrics = { impressions: string | null; clicks: string | null; cost: string | null; conversions: string | null; revenue: string | null };
 export type PreviewRow = {
   source_row: number; raw: string[]; status: RowStatus; key: string | null; messages: string[]; previous: Metrics | null;
-  values: (Metrics & { start: string; end: string; creative: string; channel: string; currency: string }) | null;
+  values: (Metrics & { start: string; end: string; creative: string; channel: string; account: string; currency: string }) | null;
 };
 export type AdPreview = {
   file: { sha: string; filename: string; format: 'csv' | 'xlsx'; sheets: string[]; sheet: string | null; encoding: string | null;
     delimiter: string | null; header: string[]; truncated: boolean; known_import: { filename: string; created_at: string } | null };
-  profile: { grain: 'daily' | 'period'; creative: string; channel: string; currency: string; timezone: string; conversion_definition: string };
+  profile: { grain: 'daily' | 'period'; creative: string; channel: string; account?: string; currency: string; timezone: string; conversion_definition: string };
   mapping: Mapping; problems: string[]; period: { start: string; end: string } | null;
   counts: Record<RowStatus, number>; total: number; new_overlaps: number; shown: number; rows: PreviewRow[];
   missing: Record<keyof Metrics, number>; update_keys: string[]; fingerprint: string;
@@ -46,7 +46,7 @@ export type Analysis = {
 export type Weekly = { empty: true } | { empty: false; overall: Analysis; by_creative: Analysis; by_channel: Analysis };
 
 export type Overlap = {
-  key: string; creative: string; channel: string; currency: string; conversion_definition: string; start: string; end: string;
+  key: string; creative: string; channel: string; account: string; currency: string; conversion_definition: string; start: string; end: string;
   basis: 'daily' | 'period' | null; state: 'choose' | 'blocked' | 'resolved'; options: ('daily' | 'period')[];
   needs_rows: ('daily' | 'period')[]; kept: number[];
   totals: Partial<Record<'daily' | 'period', Summary>>;

@@ -1,4 +1,5 @@
 """Metric totals, derived ratios and overlap clusters. All arithmetic uses Decimal and happens here, never in a model."""
+import json
 from collections.abc import Iterable
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -53,7 +54,10 @@ def summarise(rows: Iterable[dict]) -> dict:
 
 
 def series_key(row: dict) -> str:
-    return "␟".join((row["creative"], row["channel"], row["currency"], row["conversion_definition"]))
+    series = (row["creative"], row["channel"], row["currency"], row["conversion_definition"])
+    if row["account"]:
+        return json.dumps((*series, row["account"]), ensure_ascii=False)
+    return "␟".join(series)
 
 
 def clusters(rows: list[dict]) -> list[list[dict]]:
