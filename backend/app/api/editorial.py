@@ -84,7 +84,7 @@ SAMPLE = [
 ]
 
 
-def _work(catalog: Catalog, facts: Facts, drafts: Drafts, ads: Ads, today: date) -> dict:
+def _work(catalog: Catalog, documents: Documents, facts: Facts, drafts: Drafts, ads: Ads, today: date) -> dict:
     suggestions, dates, recent = [], [], []
     campaigns = catalog.campaigns()
     for campaign in campaigns:
@@ -98,10 +98,17 @@ def _work(catalog: Catalog, facts: Facts, drafts: Drafts, ads: Ads, today: date)
             if campaign[key]:
                 dates.append({"date": campaign[key], "title": campaign["title"], "kind": "출시" if key == "release_date" else "자료 마감",
                               "campaign_id": campaign_id})
-        for fact in facts.table(campaign_id):
+        reviewable = [fact for fact in facts.table(campaign_id) if fact["candidates"]]
+        if not reviewable:
+            has_documents = bool(documents.list(campaign_id))
+            suggestions.append({
+                "campaign_id": campaign_id, "campaign": campaign["title"], "tab": "documents",
+                "title": "근거로 쓸 자료 확인" if has_documents else "교재 자료 등록", "note": "",
+            })
+        for fact in reviewable:
             if fact["question"]:
                 suggestions.append({"campaign_id": campaign_id, "campaign": campaign["title"], "tab": "facts", "field": fact["field"],
-                                    "title": fact["question"], "note": "원문 근거 확인"})
+                                    "title": f"{fact['label']} 확인", "note": fact["question"]})
         if latest:
             for key in ("banner15", "push"):
                 if not any(item["channel"] == key and any(item["fields"].values()) for item in entries):
@@ -138,7 +145,7 @@ def editorial_router(catalog: Catalog, documents: Documents, facts: Facts, draft
 
     @router.get("/workspace")
     def workspace(today: date | None = None):
-        return _work(catalog, facts, drafts, ads, today or date.today())
+        return _work(catalog, documents, facts, drafts, ads, today or date.today())
 
     @router.post("/demo", status_code=201)
     def demo():

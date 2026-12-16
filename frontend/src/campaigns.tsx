@@ -6,21 +6,59 @@ import { DraftsPanel } from './drafts-panel';
 import { FactsPanel } from './facts-panel';
 import { SearchPanel } from './search';
 
-const tabs = [
+const preparation = [
   { key: 'documents', label: '교재 자료' },
-  { key: 'search', label: '근거 검색' },
-  { key: 'facts', label: '사실표' },
-  { key: 'content', label: '산출물' },
+  { key: 'search', label: '근거 찾기' },
+  { key: 'facts', label: '사실 확인' },
+];
+
+const steps = [
+  { key: 'documents', label: '자료 준비' },
+  { key: 'content', label: '문구 만들기' },
   { key: 'ads', label: '광고 성과' },
 ];
 
 export function Campaigns({ request }: { request: RequestApi }) {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
     void request<Campaign[]>('/api/campaigns').then(setCampaigns).catch(error => setError(errorMessage(error))).finally(() => setLoading(false));
+  }, [request]);
+
+  const term = query.trim().normalize('NFC').toLowerCase();
+  const found = campaigns.filter(item => [item.title, item.book_title, item.edition]
+    .some(value => value.normalize('NFC').toLowerCase().includes(term)));
+  return <>
+    <div className="page-heading"><h1>캠페인</h1><a className="button primary" href="/campaigns/new">새 캠페인</a></div>
+    <section aria-labelledby="campaign-list-title">
+      <div className="section-heading">
+        <h2 id="campaign-list-title">캠페인 목록</h2>
+        {campaigns.length > 0 && <input className="list-search" type="search" aria-label="캠페인 검색" placeholder="캠페인명, 교재명, 판본 검색"
+          value={query} onChange={event => setQuery(event.target.value)} />}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {loading && <p role="status">캠페인을 불러오는 중입니다.</p>}
+      {!loading && !error && !found.length && <p className="subtle">{term ? '검색어와 맞는 캠페인이 없습니다.' : '등록된 캠페인이 없습니다.'}</p>}
+      <ul className="plain-list">
+        {found.map(item => <li key={item.id} className="work-list-row">
+          <a href={campaignLink(item.id)}><strong>{item.title}</strong>
+            <small>{item.book_title} · {item.edition}{item.deadline && ` · 자료 마감 ${item.deadline}`}</small>
+          </a>
+        </li>)}
+      </ul>
+    </section>
+  </>;
+}
+
+export function NewCampaign({ request }: { request: RequestApi }) {
+  const [books, setBooks] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    void request<Campaign[]>('/api/campaigns').then(items => setBooks([...new Set(items.map(item => item.book_title))]))
+      .catch(() => {});
   }, [request]);
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -40,46 +78,42 @@ export function Campaigns({ request }: { request: RequestApi }) {
     }
   }
 
-  return (
-    <div className="work-grid">
-      <section aria-labelledby="campaign-list-title">
-        <h2 id="campaign-list-title">작업 목록</h2>
-        {loading ? <p role="status">작업을 불러오는 중입니다.</p> : campaigns.length === 0 && <p>등록된 캠페인이 없습니다.</p>}
-        <ul className="plain-list">
-          {campaigns.map(campaign => (
-            <li key={campaign.id} className="list-row">
-              <a href={campaignLink(campaign.id)}>{campaign.title}</a>
-              <small>{campaign.book_title} · {campaign.edition}{campaign.deadline ? ` · 마감 ${campaign.deadline}` : ''}</small>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section aria-labelledby="new-campaign-title">
-        <h2 id="new-campaign-title">새 캠페인</h2>
-        <form className="form-stack" onSubmit={create}>
-          <label>교재명<input required name="book_title" list="known-books" maxLength={160} /></label>
-          <datalist id="known-books">{[...new Set(campaigns.map(item => item.book_title))].map(title => <option key={title} value={title} />)}</datalist>
-          <label>판본<input required name="edition" maxLength={160} /></label>
-          <label>캠페인명<input required name="title" maxLength={160} /></label>
+  return <div className="entry-page">
+    <a className="back-link" href="/campaigns">← 캠페인 목록</a>
+    <div className="page-heading"><h1 id="new-campaign-title">새 캠페인</h1></div>
+    <section aria-labelledby="new-campaign-title">
+      <form className="form-stack entry-form" onSubmit={create}>
+        <label>교재명<input required name="book_title" list="known-books" maxLength={160} placeholder="예: 한걸음 수학" /></label>
+        <datalist id="known-books">{books.map(title => <option key={title} value={title} />)}</datalist>
+        <label>판본<input required name="edition" maxLength={160} placeholder="예: 2026년판" /></label>
+        <label>캠페인명<input required name="title" maxLength={160} placeholder="예: 봄 학기 출시" /></label>
+        <details><summary>일정과 메모 추가 (선택)</summary>
           <div className="form-row">
             <label>교재 출시일<input name="release_date" type="date" /></label>
             <label>자료 마감<input name="deadline" type="date" /></label>
           </div>
-          <label>메모<textarea name="notes" rows={3} maxLength={5000} /></label>
+          <label className="spaced">메모<textarea name="notes" rows={3} maxLength={5000} /></label>
+        </details>
+        {error && <p role="alert">{error}</p>}
+        <div className="actions">
           <button className="primary" disabled={saving}>캠페인 만들기</button>
-        </form>
-        {error && <p role="alert" className="error-text">{error}</p>}
-      </section>
-    </div>
-  );
+          <a className="button ghost" href="/campaigns">취소</a>
+        </div>
+      </form>
+    </section>
+  </div>;
 }
 
 export function CampaignDetail({ id, request }: { id: string; request: RequestApi }) {
   const [campaign, setCampaign] = useState<Campaign>();
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [showDetails, setShowDetails] = useState(false);
   const url = new URLSearchParams(window.location.search);
-  const tab = url.get('tab') ?? 'documents';
+  const requested = url.get('tab');
+  const tab = [...preparation, ...steps].some(item => item.key === requested) ? requested : 'documents';
+  const stage = tab === 'content' || tab === 'ads' ? tab : 'documents';
+  const link = (key: string) => campaignLink(id, new URLSearchParams({ tab: key }));
   useEffect(() => {
     void request<Campaign>(campaignApi(id)).then(setCampaign).catch(error => setError(errorMessage(error)));
     void request(`${campaignApi(id)}/open`, { method: 'POST' }).catch(error => setError(errorMessage(error)));
@@ -95,47 +129,51 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
         title: fields.get('title'), notes: fields.get('notes'), deadline: fields.get('deadline') || null,
       }));
       setCampaign(updated);
-      setMessage('캠페인 메모와 마감을 저장했습니다.');
+      setShowDetails(false);
+      setMessage('캠페인 정보를 저장했습니다.');
     } catch (error) { setError(errorMessage(error)); }
   }
 
   if (!campaign) return <p role={error ? 'alert' : 'status'}>{error || '캠페인을 불러오는 중입니다.'}</p>;
   return (
-    <div className="campaign-layout">
-      <aside className="campaign-rail" aria-label="캠페인 메뉴">
-        <a className="back" href="/campaigns">← 캠페인 목록</a>
-        <p className="subtle">{campaign.book_title} · {campaign.edition}</p>
-        <h1>{campaign.title}</h1>
-        {(campaign.release_date || campaign.deadline) && <div className="rail-dates">
-          {campaign.release_date && <span>교재 출시 <strong>{campaign.release_date}</strong></span>}
-          {campaign.deadline && <span>자료 마감 <strong>{campaign.deadline}</strong></span>}
-        </div>}
-        <nav className="rail-nav" aria-label="캠페인 작업">
-          {tabs.map(item => <a key={item.key} aria-current={tab === item.key ? 'page' : undefined}
-            href={campaignLink(id, new URLSearchParams({ tab: item.key }))}>{item.label}</a>)}
+    <div className="campaign-workspace">
+      <a className="back-link" href="/campaigns">← 캠페인 목록</a>
+      <div className="page-heading campaign-heading">
+        <div><h1>{campaign.title}</h1>
+          <p className="subtle campaign-meta">{campaign.book_title} · {campaign.edition}
+            {campaign.release_date && <span>출시 {campaign.release_date}</span>}
+            {campaign.deadline && <span>자료 마감 {campaign.deadline}</span>}
+          </p>
+        </div>
+        <button className="ghost" aria-expanded={showDetails} aria-controls="campaign-details"
+          onClick={() => setShowDetails(value => !value)}>일정·메모</button>
+      </div>
+      <section id="campaign-details" className="campaign-details" aria-label="캠페인 일정과 메모" hidden={!showDetails}>
+        <form className="form-stack" onSubmit={update}>
+          <div className="form-row">
+            <label>캠페인명<input name="title" required maxLength={160} defaultValue={campaign.title} /></label>
+            <label>자료 마감<input name="deadline" type="date" defaultValue={campaign.deadline ?? ''} /></label>
+          </div>
+          <label>메모<textarea name="notes" rows={3} maxLength={5000} defaultValue={campaign.notes} /></label>
+          <button>정보 저장</button>
+        </form>
+      </section>
+      {message && <p role="status">{message}</p>}
+      {error && <p role="alert">{error}</p>}
+      <div className="workspace-menu">
+        <nav className="workflow-nav" aria-label="캠페인 단계">
+          {steps.map(item => <a key={item.key} href={link(item.key)} aria-current={stage === item.key ? 'step' : undefined}>{item.label}</a>)}
         </nav>
-      </aside>
+        {stage === 'documents' && <nav className="workspace-subnav" aria-label="자료 준비 메뉴">
+          {preparation.map(item => <a key={item.key} href={link(item.key)} aria-current={tab === item.key ? 'page' : undefined}>{item.label}</a>)}
+        </nav>}
+      </div>
       <div className="campaign-main">
-        <details className="campaign-details">
-          <summary>메모와 일정{campaign.deadline ? ` · 마감 ${campaign.deadline}` : ''}</summary>
-          {campaign.release_date && <p>교재 출시일 {campaign.release_date}</p>}
-          <form className="form-stack" onSubmit={update}>
-            <div className="form-row">
-              <label>캠페인명<input name="title" required maxLength={160} defaultValue={campaign.title} /></label>
-              <label>자료 마감<input name="deadline" type="date" defaultValue={campaign.deadline ?? ''} /></label>
-            </div>
-            <label>메모<textarea name="notes" rows={3} maxLength={5000} defaultValue={campaign.notes} /></label>
-            <button>저장</button>
-          </form>
-          {message && <p role="status">{message}</p>}
-          {error && <p role="alert" className="error-text">{error}</p>}
-        </details>
         {tab === 'documents' && <DocumentsPanel campaignId={id} request={request} />}
         {tab === 'search' && <SearchPanel campaignId={id} request={request} />}
         {tab === 'facts' && <FactsPanel campaignId={id} request={request} />}
         {tab === 'content' && <DraftsPanel campaignId={id} request={request} />}
         {tab === 'ads' && <AdsPanel campaignId={id} request={request} />}
-        {error && <p role="alert" className="error-text">{error}</p>}
       </div>
     </div>
   );

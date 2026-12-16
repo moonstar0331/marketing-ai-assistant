@@ -12,7 +12,7 @@ type RecoveryStatus = {
   volume: string | null;
 };
 
-export function WorkspaceRecovery({ request }: { request: RequestApi }) {
+export function WorkspaceRecovery({ request, directory }: { request: RequestApi; directory?: string }) {
   const [status, setStatus] = useState<RecoveryStatus>();
   const [archive, setArchive] = useState<File>();
   const [accepted, setAccepted] = useState(false);
@@ -53,11 +53,7 @@ export function WorkspaceRecovery({ request }: { request: RequestApi }) {
 
   const tooLarge = archive && status && archive.size > status.archiveLimit;
   return <div className="form-stack">
-    <p><a href="/api/workspace/backup" download>작업 데이터 백업 내려받기</a></p>
-    {status && <p className="subtle">
-      데이터베이스 {Math.ceil(status.databaseBytes / 1024).toLocaleString('ko-KR')} KB · 원본 {Math.ceil(status.originalBytes / 1024).toLocaleString('ko-KR')} KB
-      {' · '}스키마 {status.schema}{status.volume && ` · Docker 볼륨 ${status.volume}`}{status.previousSnapshot && ' · 이전 DB 스냅샷 보관 중'}
-    </p>}
+    <div><a className="button primary" href="/api/workspace/backup" download>작업 데이터 백업 내려받기</a></div>
     {status?.lastRestore && !status.pending && <p role={status.lastRestore.state === 'failed' ? 'alert' : 'status'}>
       {status.lastRestore.state === 'restored' ? '백업에서 작업 데이터를 복원했습니다.' : '복원을 적용하지 못했습니다. 기존 작업 데이터를 사용하고 있습니다.'}
     </p>}
@@ -81,6 +77,12 @@ export function WorkspaceRecovery({ request }: { request: RequestApi }) {
       {tooLarge && <p role="alert">백업 파일은 최대 8GB입니다.</p>}
       <button type="button" disabled={!archive || !accepted || busy || Boolean(tooLarge)}
         onClick={() => archive && void changeRestore(archive)}>백업 확인하고 복원 예약</button>
+    </details>}
+    {status && <details className="setting-details">
+      <summary>저장 정보</summary>
+      {directory && <p><code>{directory}</code></p>}
+      <p className="subtle">데이터베이스 {Math.ceil(status.databaseBytes / 1024).toLocaleString('ko-KR')} KB · 원본 {Math.ceil(status.originalBytes / 1024).toLocaleString('ko-KR')} KB
+        {' · '}스키마 {status.schema}{status.volume && ` · Docker 볼륨 ${status.volume}`}{status.previousSnapshot && ' · 이전 DB 스냅샷 보관 중'}</p>
     </details>}
     {busy && <p role="status">백업을 처리하고 있습니다.</p>}
     {message && <p role="status">{message}</p>}

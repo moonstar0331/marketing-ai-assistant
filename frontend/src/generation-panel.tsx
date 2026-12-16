@@ -123,7 +123,9 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
         </div>)}
         {run.context.related && <p className="preserve">참고 {run.context.related.channel} · {run.context.related.text}</p>}
       </details>
-      {run.error && <p className="error-text" role="alert">{run.error}</p>}
+      {run.error && <p className="error-text" role="alert">{run.error}
+        {run.error.includes('Ollama') && <> <a href="/settings#model-title">AI 연결 설정</a></>}
+      </p>}
       <div className="actions">
         {run.status === 'preview' && <button disabled={busy} onClick={() => void transition('start')}>이 입력으로 실행</button>}
         {['preview', 'queued', 'running'].includes(run.status) && <button disabled={busy} onClick={() => void transition('cancel')}>요청 취소</button>}

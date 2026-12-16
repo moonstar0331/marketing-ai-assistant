@@ -54,7 +54,7 @@ export function SearchPanel({ campaignId, request }: { campaignId: string; reque
         </select></label>
         <div className="actions">
           <label className="check"><input type="checkbox" name="include" /> 다른 판본 포함</label>
-          <label className="check"><input type="checkbox" name="semantic" defaultChecked /> 의미 검색 함께 사용</label>
+          <label className="check"><input type="checkbox" name="semantic" defaultChecked /> 관련 표현도 찾기</label>
           <button disabled={loading}>검색</button>
         </div>
       </form>

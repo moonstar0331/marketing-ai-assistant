@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { campaignApi, errorMessage, jsonRequest, type RequestApi } from './api';
+import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import { evidenceLink, type ContentIndex, type Fact } from './editorial-types';
 import { GenerationPanel } from './generation-panel';
 import { sourceLabel } from './source-viewer';
@@ -13,8 +13,11 @@ export function FactsPanel({ campaignId, request }: { campaignId: string; reques
   const [saved, setSaved] = useState('');
   const [reviewer, setReviewer] = useState('');
   const [followUp, setFollowUp] = useState('');
+  const [showQuestion, setShowQuestion] = useState(false);
   const path = campaignApi(campaignId);
   const selectedField = new URLSearchParams(window.location.search).get('field');
+  const firstField = selectedField ?? (facts.find(item => item.state === 'needs_review' && item.candidates.length)
+    ?? facts.find(item => item.state === 'unreviewed' && item.candidates.length))?.field;
 
   useEffect(() => {
     void request<Fact[]>(`${path}/facts`).then(setFacts).catch(error => setError(errorMessage(error)));
@@ -39,14 +42,17 @@ export function FactsPanel({ campaignId, request }: { campaignId: string; reques
     <section aria-labelledby="fact-title">
       <div className="heading"><h2 id="fact-title">교재 사실표</h2><label>확인자<input value={reviewer} onChange={event => setReviewer(event.target.value)} maxLength={100} /></label></div>
       {!facts.length && <p role="status">사실표를 불러오는 중입니다.</p>}
+      {!!facts.length && facts.every(item => item.candidates.length === 0) &&
+        <p>확인할 사실이 아직 없습니다. <a href={campaignLink(campaignId)}>교재 자료</a>에서 근거로 쓸 자료를 선택하세요.</p>}
       {saved && <p role="status">{saved}</p>}
       {error && <p className="error-text" role="alert">{error}</p>}
       <div className="fact-list">
-        {facts.map(fact => <details key={fact.field} className="fact-row" open={selectedField === fact.field || fact.candidates.length > 0 ? true : undefined}>
+        {facts.map(fact => <details key={fact.field} className="fact-row" open={firstField === fact.field ? true : undefined}>
           <summary>{fact.label} · {statusLabels[fact.state]}{fact.confirmed && ` · ${fact.confirmed.value}${fact.confirmed.unit}`}</summary>
           {fact.question && <p><button className="link-button" type="button" onClick={() => {
             setFollowUp(fact.question);
-            document.getElementById('follow-up-title')?.scrollIntoView();
+            setShowQuestion(true);
+            window.requestAnimationFrame(() => document.getElementById('follow-up-title')?.scrollIntoView());
           }}>{fact.question}</button></p>}
           {fact.review && <p className="subtle">{fact.confirmed ? '확인 기록' : '이전 확인 기록'} · {fact.review.reviewer} · {new Date(fact.review.created_at).toLocaleString()} · {fact.review.reason}</p>}
           {!!fact.candidates.length && <form className="form-stack" onSubmit={event => void confirm(event, fact)}>
@@ -63,6 +69,9 @@ export function FactsPanel({ campaignId, request }: { campaignId: string; reques
         </details>)}
       </div>
     </section>
-    {content && <GenerationPanel campaignId={campaignId} request={request} content={content} refreshKey={saved} selectedQuestion={followUp} />}
+    {content && <details className="context-disclosure" open={showQuestion} onToggle={event => setShowQuestion(event.currentTarget.open)}>
+      <summary>자료에 질문하기</summary>
+      <GenerationPanel campaignId={campaignId} request={request} content={content} refreshKey={saved} selectedQuestion={followUp} />
+    </details>}
   </>;
 }

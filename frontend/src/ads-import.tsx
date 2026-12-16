@@ -19,8 +19,8 @@ function changed(row: PreviewRow) {
     .map(key => `${metricNames[key]} ${row.previous![key] ?? '누락'} → ${row.values![key] ?? '누락'}`).join(', ');
 }
 
-export function AdImport({ campaignId, request, samples, onImported }: {
-  campaignId: string; request: RequestApi; samples: { name: string; label: string }[]; onImported: () => void;
+export function AdImport({ campaignId, request, samples, onImported, onViewResults }: {
+  campaignId: string; request: RequestApi; samples: { name: string; label: string }[]; onImported: () => void; onViewResults: () => void;
 }) {
   const [source, setSource] = useState<AdSource>();
   const [options, setOptions] = useState<AdOptions>(blank);
@@ -111,7 +111,10 @@ export function AdImport({ campaignId, request, samples, onImported }: {
           </select></label>}
       </div>
       {error && <p role="alert" className="error-text">{error}</p>}
-      {result && <p role="status">{result.repeated ? '이미 처리된 확정 요청입니다 — ' : '가져오기를 확정했습니다 — '}추가 {result.counts.add} · 수정 {result.counts.update} · 중복 {result.counts.duplicate} · 충돌 {result.counts.conflict} · 오류 {result.counts.error}. 같은 파일을 다시 가져와도 중복 합산되지 않습니다.</p>}
+      {result && <>
+        <p role="status">{result.repeated ? '이미 처리된 확정 요청입니다 — ' : '가져오기를 확정했습니다 — '}추가 {result.counts.add} · 수정 {result.counts.update} · 중복 {result.counts.duplicate} · 충돌 {result.counts.conflict} · 오류 {result.counts.error}.</p>
+        <button type="button" onClick={onViewResults}>등록한 성과 보기</button>
+      </>}
       {preview && source && <div className="spaced-section">
         <h3>미리보기 · {preview.file.filename}</h3>
         <p className="preserve">
@@ -122,46 +125,48 @@ export function AdImport({ campaignId, request, samples, onImported }: {
         </p>
         {preview.file.known_import && <p role="status">이 파일(해시 동일)은 {preview.file.known_import.created_at.slice(0, 10)}에 이미 가져온 적이 있습니다. 아래 건수는 현재 등록된 데이터와 비교한 결과입니다.</p>}
         {preview.file.truncated && <p role="alert" className="error-text">행이 너무 많아 일부만 읽었습니다. 파일을 나누어 주세요.</p>}
+        {preview.file.format === 'xlsx' && <label className="sheet-picker">시트<select disabled={busy} value={preview.file.sheet ?? ''} onChange={event => reread({ sheet: event.target.value })}>
+          {preview.file.sheets.map(name => <option key={name}>{name}</option>)}</select></label>}
 
-        <fieldset className="form-stack selection-list" disabled={busy}>
-          <legend>가져오기 프로필</legend>
-          <div className="form-row">
-            {preview.file.format === 'xlsx' && <label>시트<select value={preview.file.sheet ?? ''} onChange={event => reread({ sheet: event.target.value })}>
-              {preview.file.sheets.map(name => <option key={name}>{name}</option>)}</select></label>}
-            {preview.file.format === 'csv' && <>
-              <label>인코딩<select value={options.encoding ?? ''} onChange={event => reread({ encoding: event.target.value })}>
-                <option value="utf-8-sig">UTF-8</option><option value="cp949">CP949</option></select></label>
-              <label>구분자<select value={options.delimiter ?? ','} onChange={event => reread({ delimiter: event.target.value })}>
-                {Object.entries(delimiters).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label>
-            </>}
-            <label>집계 단위<select value={options.grain ?? 'daily'} onChange={event => reread({ grain: event.target.value as 'daily' | 'period' })}>
-              <option value="daily">일별</option><option value="period">기간별 집계</option></select></label>
-          </div>
-          <div className="form-row">
-            <label>소재 이름(열이 없을 때)<input value={options.creative} maxLength={200} onChange={event => setOptions({ ...options, creative: event.target.value })} /></label>
-            <label>채널(열이 없을 때)<input value={options.channel} maxLength={200} onChange={event => setOptions({ ...options, channel: event.target.value })} /></label>
-            <label>광고 계정(열이 없을 때)<input value={options.account} maxLength={200} onChange={event => setOptions({ ...options, account: event.target.value })} /></label>
-            <label>통화(열이 없을 때)<input value={options.currency} maxLength={3} onChange={event => setOptions({ ...options, currency: event.target.value.toUpperCase() })} /></label>
-          </div>
-          <div className="form-row">
-            <label>시간대<input value={options.timezone} maxLength={60} onChange={event => setOptions({ ...options, timezone: event.target.value })} /></label>
-            <label>전환 정의<input value={options.conversion_definition} maxLength={200} placeholder="예: 구매 완료" onChange={event => setOptions({ ...options, conversion_definition: event.target.value })} /></label>
-          </div>
-          <p className="subtle">교재·캠페인은 현재 캠페인에 연결됩니다. 통화·전환 정의가 다른 자료는 합산하지 않고 따로 집계합니다.</p>
-          <div className="form-row">
-            {roles.filter(([role]) => showRole(role)).map(([role, name]) => <label key={role}>{name}
-              <select value={options.mapping?.[role] ?? ''} onChange={event => map(role, event.target.value)}>
-                <option value="">사용 안 함</option>{header.map((column, index) => <option key={index} value={index}>{column}</option>)}
-              </select></label>)}
-          </div>
-          <button type="button" onClick={() => void load(source, options)}>열 매핑·프로필 적용해 다시 미리보기</button>
-        </fieldset>
-
-        {preview.problems.map(problem => <p key={problem} role="alert" className="error-text">{problem}</p>)}
         <p className="stats">{(['add', 'update', 'duplicate', 'conflict', 'error'] as RowStatus[]).map(status =>
-          <span key={status} className={`chip chip-${status}`}>{status === 'update' ? '수정 대상' : statusNames[status]} <b>{preview.counts[status]}</b></span>)}</p>
+          <span key={status} className={`chip chip-${status}`}>{statusNames[status]} <b>{preview.counts[status]}</b></span>)}</p>
         <p className="subtle">누락값 — {(Object.keys(metricNames) as (keyof typeof metricNames)[]).map(key => `${metricNames[key]} ${preview.missing[key]}행`).join(' · ')}</p>
-        {preview.new_overlaps > 0 && <p role="status" className="error-text">추가할 행이 이미 등록된 일별·기간 집계 범위와 겹칩니다({preview.new_overlaps}곳). 확정 후 ‘겹치는 범위’에서 집계 기준을 선택하기 전까지 해당 소재는 합산하지 않습니다.</p>}
+        {preview.new_overlaps > 0 && <p role="status" className="error-text">이미 등록된 자료와 겹치는 기간이 {preview.new_overlaps}곳 있습니다. 가져온 뒤 성과 보기에서 집계 기준을 선택하세요.</p>}
+        {preview.problems.map(problem => <p key={problem} role="alert" className="error-text">{problem}</p>)}
+        <details className="import-options" open={preview.problems.length > 0 || stale ? true : undefined}>
+          <summary>열 매핑과 가져오기 설정</summary>
+          <fieldset className="form-stack selection-list" disabled={busy}>
+            <legend>파일 해석 설정</legend>
+            <div className="form-row">
+              {preview.file.format === 'csv' && <>
+                <label>인코딩<select value={options.encoding ?? ''} onChange={event => reread({ encoding: event.target.value })}>
+                  <option value="utf-8-sig">UTF-8</option><option value="cp949">CP949</option></select></label>
+                <label>구분자<select value={options.delimiter ?? ','} onChange={event => reread({ delimiter: event.target.value })}>
+                  {Object.entries(delimiters).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label>
+              </>}
+              <label>집계 단위<select value={options.grain ?? 'daily'} onChange={event => reread({ grain: event.target.value as 'daily' | 'period' })}>
+                <option value="daily">일별</option><option value="period">기간별 집계</option></select></label>
+            </div>
+            <div className="form-row">
+              <label>소재 이름(열이 없을 때)<input value={options.creative} maxLength={200} onChange={event => setOptions({ ...options, creative: event.target.value })} /></label>
+              <label>채널(열이 없을 때)<input value={options.channel} maxLength={200} onChange={event => setOptions({ ...options, channel: event.target.value })} /></label>
+              <label>광고 계정(열이 없을 때)<input value={options.account} maxLength={200} onChange={event => setOptions({ ...options, account: event.target.value })} /></label>
+              <label>통화(열이 없을 때)<input value={options.currency} maxLength={3} onChange={event => setOptions({ ...options, currency: event.target.value.toUpperCase() })} /></label>
+            </div>
+            <div className="form-row">
+              <label>시간대<input value={options.timezone} maxLength={60} onChange={event => setOptions({ ...options, timezone: event.target.value })} /></label>
+              <label>전환 정의<input value={options.conversion_definition} maxLength={200} placeholder="예: 구매 완료" onChange={event => setOptions({ ...options, conversion_definition: event.target.value })} /></label>
+            </div>
+            <p className="subtle">교재·캠페인은 현재 캠페인에 연결됩니다. 통화·전환 정의가 다른 자료는 합산하지 않고 따로 집계합니다.</p>
+            <div className="form-row">
+              {roles.filter(([role]) => showRole(role)).map(([role, name]) => <label key={role}>{name}
+                <select value={options.mapping?.[role] ?? ''} onChange={event => map(role, event.target.value)}>
+                  <option value="">사용 안 함</option>{header.map((column, index) => <option key={index} value={index}>{column}</option>)}
+                </select></label>)}
+            </div>
+            <button type="button" onClick={() => void load(source, options)}>열 매핑·프로필 적용해 다시 미리보기</button>
+          </fieldset>
+        </details>
 
         {updates.length > 0 && <div>
           <label className="check"><input type="checkbox" checked={selected.length === updates.length}

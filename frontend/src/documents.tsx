@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { campaignApi, errorMessage, jsonRequest, type DocumentSummary, type IndexStatus, type RequestApi, type Version } from './api';
 import { SourceViewer } from './source-viewer';
 
@@ -11,7 +11,10 @@ const states: Record<string, string> = {
 export function DocumentsPanel({ campaignId, request }: { campaignId: string; request: RequestApi }) {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [index, setIndex] = useState<IndexStatus>();
-  const [selectedId, setSelectedId] = useState(new URLSearchParams(window.location.search).get('version') ?? '');
+  const linkedVersion = new URLSearchParams(window.location.search).get('version') ?? '';
+  const [selectedId, setSelectedId] = useState(linkedVersion);
+  const moveToViewer = useRef(Boolean(linkedVersion));
+  const viewer = useRef<HTMLDivElement>(null);
   const [target, setTarget] = useState('');
   const [outcomes, setOutcomes] = useState<ImportOutcome[]>([]);
   const [loading, setLoading] = useState(true);
@@ -34,6 +37,22 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
   }, [refresh]);
 
   const selected = documents.flatMap(document => document.versions).find(version => version.id === selectedId);
+  const viewedId = selected?.id;
+  useEffect(() => {
+    if (viewedId && moveToViewer.current) {
+      moveToViewer.current = false;
+      viewer.current?.focus();
+    }
+  }, [viewedId]);
+
+  function showOriginal(version: Version) {
+    if (selectedId === version.id) {
+      viewer.current?.focus();
+    } else {
+      moveToViewer.current = true;
+      setSelectedId(version.id);
+    }
+  }
 
   async function importFiles(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -90,13 +109,17 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
       <div className="work-grid document-grid">
         <section aria-labelledby="import-title">
           <h2 id="import-title">자료 등록</h2>
-          <label className="spaced">등록 위치<select value={target} onChange={event => setTarget(event.target.value)}>
-            <option value="">새 자료</option>
-            {documents.map(document => <option key={document.id} value={document.id}>{document.title}의 새 버전</option>)}
-          </select></label>
+          <p className="subtle">교재 소개서, 원고, 스캔 이미지를 올리세요.</p>
+          {documents.length > 0 && <details>
+            <summary>등록 위치 {target ? '· 기존 자료의 새 버전' : '· 새 자료'}</summary>
+            <label>등록 위치<select value={target} onChange={event => setTarget(event.target.value)}>
+              <option value="">새 자료</option>
+              {documents.map(document => <option key={document.id} value={document.id}>{document.title}의 새 버전</option>)}
+            </select></label>
+          </details>}
           <form className="form-stack" onSubmit={importFiles}>
             <label>파일 선택<input aria-label="파일 선택" required name="files" type="file" multiple={!target} accept=".pdf,.png,.jpg,.jpeg,.docx,.md,.txt" /></label>
-            <button disabled={uploading}>파일 등록</button>
+            <button className="primary" disabled={uploading}>파일 등록</button>
           </form>
           <details className="spaced">
             <summary>텍스트 직접 입력</summary>
@@ -113,22 +136,23 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
           </ul>}
         </section>
         <section aria-labelledby="document-list-title">
-          <h2 id="document-list-title">문서 버전</h2>
-          {index && index.total > 0 && <p className="subtle">의미 검색 준비 {index.embedded}/{index.total}{index.unavailable ? ' · 모델 연결 확인 필요' : ''}</p>}
+          <h2 id="document-list-title">등록한 자료</h2>
           {loading ? <p role="status">등록 자료를 불러오는 중입니다.</p> : documents.length === 0 && <p>등록된 자료가 없습니다.</p>}
           {documents.map(document => (
             <div className="document-entry" key={document.id}>
               <h3>{document.title}</h3>
               {document.versions.map(version => (
                 <div className="version-row" key={version.id}>
-                  <button className="link-button" type="button" onClick={() => setSelectedId(version.id)} aria-pressed={selectedId === version.id}>
+                  <button className="link-button" type="button" onClick={() => showOriginal(version)} aria-pressed={selectedId === version.id}>
                     {version.version}판 · {version.filename}
                   </button>
                   <small>{states[version.status] ?? version.status} · 완료 {version.progress.completed} · 실패 {version.progress.failed}
-                    {version.active && ' · 적용 버전'}{version.approved && ' · 검색 승인'}</small>
+                    {version.active && ' · 적용 버전'}{version.approved && ' · 근거로 사용 중'}</small>
                   <div className="actions">
-                    <button type="button" onClick={() => void changeVersion(version, 'approve')}>{version.approved ? '검색 승인 해제' : '검색 승인'}</button>
-                    {!version.active && <button type="button" onClick={() => void changeVersion(version, 'activate')}>이 버전 적용</button>}
+                    <button type="button" disabled={!version.approved && version.progress.completed === 0}
+                      onClick={() => void changeVersion(version, 'approve')}>{version.approved ? '근거 사용 중지' : '근거로 사용'}</button>
+                    {!version.active && <button type="button" disabled={version.progress.completed === 0}
+                      onClick={() => void changeVersion(version, 'activate')}>이 버전 적용</button>}
                     {['failed', 'partial', 'cancelled'].includes(version.status) && <button type="button" onClick={() => void changeVersion(version, 'retry')}>남은 항목 재시도</button>}
                     {['queued', 'running'].includes(version.status) && <button type="button" onClick={() => void changeVersion(version, 'cancel')}>처리 취소</button>}
                   </div>
@@ -136,9 +160,14 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
               ))}
             </div>
           ))}
+          {index && index.total > 0 && <details><summary>AI 검색 준비 상태</summary>
+            <p>준비 완료 {index.embedded}/{index.total}{index.unavailable && <> · <a href="/settings#model-title">AI 연결 확인</a></>}</p>
+          </details>}
         </section>
       </div>
-      {selected && <SourceViewer key={selected.id} campaignId={campaignId} version={selected} request={request} />}
+      {selected && <div className="source-destination" ref={viewer} tabIndex={-1} role="region" aria-label="선택한 원문">
+        <SourceViewer key={selected.id} campaignId={campaignId} version={selected} request={request} />
+      </div>}
     </>
   );
 }

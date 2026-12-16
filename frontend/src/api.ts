@@ -39,6 +39,7 @@ export function localApi(csrfToken: string): RequestApi {
 export type Campaign = {
   id: string; title: string; book_title: string; edition: string; release_date: string | null;
   deadline: string | null; notes: string; last_opened: string | null;
+  is_demo: 0 | 1;
 };
 
 export type Version = {

@@ -55,6 +55,14 @@ class EditorialTests(unittest.TestCase):
         self.assertEqual(response.status_code, code, response.text)
         return response.json() if code != 204 else None
 
+    def test_home_gives_an_empty_campaign_one_action_to_add_materials(self):
+        campaign = self.write("POST", "/api/campaigns", {
+            "book_title": "수학 교재", "edition": "2027년판", "title": "새 캠페인",
+        }, code=201)
+        suggestions = self.client.get("/api/workspace").json()["suggestions"]
+        self.assertEqual([(item["campaign_id"], item["tab"], item["title"]) for item in suggestions],
+                         [(campaign["id"], "documents", "교재 자료 등록")])
+
     def demo(self):
         campaign = self.write("POST", "/api/demo", code=201)
         path = f"/api/campaigns/{campaign['id']}"

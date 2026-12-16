@@ -4,9 +4,14 @@ import { draftStates, evidenceLink, type ContentIndex, type DraftDetail, type Dr
 import { AdContextCard } from './ad-context';
 import { GenerationPanel } from './generation-panel';
 import { sourceLabel } from './source-viewer';
+import { ViewSwitch } from './view-switch';
 
 type Edit = Pick<Revision, 'fields' | 'rules' | 'citations'>;
 const editable = (revision: Revision): Edit => ({ fields: revision.fields, rules: revision.rules, citations: revision.citations });
+const editorViews = [
+  { key: 'write', label: '직접 작성' }, { key: 'ai', label: 'AI 초안' }, { key: 'review', label: '검토·내보내기' },
+] as const;
+type EditorView = typeof editorViews[number]['key'];
 
 export function DraftsPanel({ campaignId, request }: { campaignId: string; request: RequestApi }) {
   const query = new URLSearchParams(window.location.search);
@@ -14,48 +19,66 @@ export function DraftsPanel({ campaignId, request }: { campaignId: string; reque
   const [options, setOptions] = useState<GenerationOptions>();
   const [selected, setSelected] = useState<DraftDetail>();
   const [error, setError] = useState('');
+  const [showCreate, setShowCreate] = useState(query.has('channel'));
+  const [creating, setCreating] = useState(false);
+  const linked = query.get('draft');
   const path = `${campaignApi(campaignId)}/content`;
 
   const refresh = useCallback(() => request<ContentIndex>(path).then(setIndex), [path, request]);
   useEffect(() => {
     void refresh().catch(error => setError(errorMessage(error)));
-    void request<GenerationOptions>(`${campaignApi(campaignId)}/generation/options`).then(setOptions).catch(error => setError(errorMessage(error)));
-    const linked = new URLSearchParams(window.location.search).get('draft');
-    if (linked) void request<DraftDetail>(`${path}/${encodeURIComponent(linked)}`).then(setSelected).catch(error => setError(errorMessage(error)));
-  }, [campaignId, path, refresh, request]);
+    if (!linked) return;
+    void Promise.all([
+      request<GenerationOptions>(`${campaignApi(campaignId)}/generation/options`),
+      request<DraftDetail>(`${path}/${encodeURIComponent(linked)}`),
+    ]).then(([found, draft]) => { setOptions(found); setSelected(draft); }).catch(error => setError(errorMessage(error)));
+  }, [campaignId, linked, path, refresh, request]);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const channel = new FormData(event.currentTarget).get('channel');
+    setCreating(true);
+    setError('');
     try {
       const created = await request<DraftDetail>(path, jsonRequest('POST', { channel }));
       const next = new URLSearchParams({ tab: 'content', draft: created.id });
       const from = query.get('from');
       if (from) next.set('from', from);
       window.location.assign(campaignLink(campaignId, next));
-    } catch (error) { setError(errorMessage(error)); }
+    } catch (error) { setError(errorMessage(error)); setCreating(false); }
   }
 
-  if (!index || !options) return <p role={error ? 'alert' : 'status'}>{error || '산출물을 불러오는 중입니다.'}</p>;
-  return <>
+  if (!index || (linked && (!selected || !options))) return <>
+    <p role={error ? 'alert' : 'status'}>{error || '문구를 불러오는 중입니다.'}</p>
+    {error && linked && <a href={campaignLink(campaignId, new URLSearchParams({ tab: 'content' }))}>문구 목록으로 돌아가기</a>}
+  </>;
+  if (selected && options) {
+    return <DraftEditor key={selected.id} initial={selected} request={request} campaignId={campaignId} content={index} options={options} onChange={refresh} />;
+  }
+  const createOpen = showCreate || index.drafts.length === 0;
+  return (
     <section aria-labelledby="draft-picker-title">
-      <h2 id="draft-picker-title">캠페인 산출물</h2>
-      <form onSubmit={create} className="form-row spaced">
-        <label>채널<select name="channel" defaultValue={query.get('channel') ?? 'press'}>
+      <div className="section-heading">
+        <h2 id="draft-picker-title">문구 목록</h2>
+        {index.drafts.length > 0 && <button className={createOpen ? 'ghost' : 'primary'} aria-expanded={createOpen}
+          aria-controls="create-copy" onClick={() => setShowCreate(value => !value)}>{createOpen ? '닫기' : '새 문구'}</button>}
+      </div>
+      <form onSubmit={create} id="create-copy" className="form-row create-copy" hidden={!createOpen}>
+        <label>만들 문구<select name="channel" defaultValue={query.get('channel') ?? 'press'}>
           {Object.entries(index.templates).map(([key, item]) => <option key={key} value={key}>{item.name}</option>)}
-        </select></label><button className="primary align-end">새 산출물</button>
+        </select></label><button className="primary align-end" disabled={creating}>문구 만들기</button>
       </form>
       <ul className="plain-list">
-        {index.drafts.map(item => <li key={item.id} className="list-row">
+        {index.drafts.map(item => <li key={item.id} className="work-list-row">
           <a href={campaignLink(campaignId, new URLSearchParams({ tab: 'content', draft: item.id }))}>
-            {index.templates[item.channel].name} · {item.fields.title || item.fields.copy || item.fields.body || '새 문구'}
-          </a><small>{draftStates[item.state]}</small>
+            <strong>{item.fields.title || item.fields.copy || item.fields.body || '작성 중인 문구'}</strong>
+            <small>{index.templates[item.channel].name} · {draftStates[item.state]}</small>
+          </a>
         </li>)}
       </ul>
       {error && <p className="error-text" role="alert">{error}</p>}
     </section>
-    {selected && <DraftEditor key={selected.id} initial={selected} request={request} campaignId={campaignId} content={index} options={options} onChange={refresh} />}
-  </>;
+  );
 }
 
 function DraftEditor({ initial, request, campaignId, content, options, onChange }: {
@@ -70,6 +93,11 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
   const [previous, setPrevious] = useState<Revision>();
   const [reuseId, setReuseId] = useState('');
   const [reason, setReason] = useState('');
+  const [view, setView] = useState<EditorView>(() => {
+    const query = new URLSearchParams(window.location.search);
+    if (query.has('revision') || query.get('step') === 'review') return 'review';
+    return query.get('step') === 'ai' ? 'ai' : 'write';
+  });
   const latest = useRef({ edit, reason });
   latest.current = { edit, reason };
   const saved = useRef({ id: initial.current_revision_id, text: JSON.stringify(editable(initial.revision)) });
@@ -146,8 +174,12 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
   async function changeReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    await saveReview(data.get('state'), data.get('note'), data.get('review_on'));
+  }
+
+  async function saveReview(state: FormDataEntryValue | null, note: FormDataEntryValue | null, reviewOn: FormDataEntryValue | null) {
     await action(async expected => accept(await request<DraftDetail>(`${path}/review`, jsonRequest('POST', {
-      expected_revision_id: expected, state: data.get('state'), note: data.get('note'), review_on: data.get('review_on') || null,
+      expected_revision_id: expected, state, note, review_on: reviewOn || null,
     }))));
   }
 
@@ -159,6 +191,8 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
       const next = await request<DraftDetail>(`${campaignApi(campaignId)}/generation/${requestId}/apply`,
         jsonRequest('POST', { expected_revision_id: expected }));
       accept(next);
+      setStatus('AI 초안을 편집본에 적용했습니다.');
+      setView('write');
       return next;
     } finally { setBusy(false); }
   }
@@ -200,14 +234,22 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
   const reuse = content.reusable.find(item => String(item.id) === reuseId);
   const reusable = content.reusable.filter(item => item.draft_id !== detail.id && Object.keys(item.fields).length);
   return <>
-    <section className="spaced-section" aria-labelledby="draft-editor-title">
-      <div className="heading"><h2 id="draft-editor-title">{template.name} 편집</h2><span>{draftStates[detail.state]} · {detail.revision.version}차</span></div>
-      {status && <p role="status">{status}</p>}
-      {error && <p role="alert" className="error-text">{error}</p>}
+    <div className="editor-heading">
+      <a className="back-link" href={campaignLink(campaignId, new URLSearchParams({ tab: 'content' }))}>← 문구 목록</a>
+      <div className="section-heading"><h2>{template.name}</h2><span className="chip">{draftStates[detail.state]} · {detail.revision.version}차</span></div>
+    </div>
+    <ViewSwitch label="문구 작업" views={editorViews} current={view} onChange={setView} />
+    {status && <p role="status">{status}</p>}
+    {error && <p role="alert">{error}</p>}
+    {detail.ad_context && <details className="context-disclosure">
+      <summary>광고 성과 근거 · {detail.ad_context.label}</summary>
+      <AdContextCard campaignId={campaignId} context={detail.ad_context} />
+    </details>}
+    <section className="task-panel" aria-labelledby="draft-editor-title" hidden={view !== 'write'}>
+      <h2 id="draft-editor-title">문구 편집</h2>
       {detail.reuse_origin && <p><a href={campaignLink(detail.reuse_origin.campaign_id, new URLSearchParams({
         tab: 'content', draft: detail.reuse_origin.draft_id, revision: String(detail.reuse_origin.revision_id),
       }))}>재사용 출처 · {detail.reuse_origin.title} {detail.reuse_origin.version}차</a></p>}
-      {detail.ad_context && <AdContextCard campaignId={campaignId} context={detail.ad_context} />}
       <div className="work-grid">
         <div>
           <fieldset className="form-stack selection-list" disabled={busy}>
@@ -217,7 +259,6 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
                 onChange={event => setEdit(value => ({ ...value, fields: { ...value.fields, [key]: event.target.value } }))} />
               {edit.rules.limits[key] && <small>{[...(edit.fields[key] ?? '').normalize('NFC')].length} / {edit.rules.limits[key]}자 · 공백과 문장부호 포함</small>}
             </label>)}
-            <label>수정 사유<input value={reason} onChange={event => setReason(event.target.value)} maxLength={500} /></label>
             <details><summary>글자 수와 금칙어 설정</summary>
               {Object.keys(template.limits).map(key => <label key={key}>{template.fields[key]} 글자 수 제한
                 <input type="number" min={1} max={500} value={edit.rules.limits[key]} onChange={event => {
@@ -240,7 +281,10 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
                 <input type="checkbox" checked onChange={() => setEdit(value => ({ ...value, citations: value.citations.filter(value => value !== id) }))} />이전 근거 {id}
               </label>)}
             </details>
-            <button onClick={() => void action(async () => setStatus('저장됨'))}>편집 저장</button>
+            <details><summary>수정 사유 남기기</summary>
+              <label>수정 사유<input value={reason} onChange={event => setReason(event.target.value)} maxLength={500} /></label>
+            </details>
+            <button className="primary" onClick={() => void action(async () => setStatus('저장됨'))}>편집 저장</button>
           </fieldset>
         </div>
         <div>
@@ -250,15 +294,34 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
             {Object.entries(template.fields).map(([key, label]) => edit.fields[key] && <div key={key}><strong>{label}</strong>
               <p className="preserve">{edit.fields[key]}</p></div>)}
           </div>
-          <h3>저장본 검수</h3>
-          {[...detail.validation.errors, ...detail.validation.warnings].length ? <ul>
-            {detail.validation.errors.map(text => <li key={text} className="error-text">{text}</li>)}
-            {detail.validation.warnings.map(text => <li key={text}>{text}</li>)}
-          </ul> : <p>저장한 편집본이 채널 규격을 충족합니다.</p>}
-          <a href={`${window.location.pathname}?tab=facts`}>교재 사실표 확인</a>
         </div>
       </div>
-      <details className="spaced"><summary>개인 검토와 내보내기</summary>
+    </section>
+    <div className="task-panel" hidden={view !== 'ai'}>
+      <GenerationPanel campaignId={campaignId} request={request} content={content} draft={detail} beforePreview={flush} applyDraft={applyDraft} />
+    </div>
+    <section className="task-panel" aria-labelledby="draft-review-title" hidden={view !== 'review'}>
+      <h2 id="draft-review-title">검토·내보내기</h2>
+      <h3>저장본 검수</h3>
+      {[...detail.validation.errors, ...detail.validation.warnings].length ? <ul>
+        {detail.validation.errors.map(text => <li key={text} className="error-text">{text}</li>)}
+        {detail.validation.warnings.map(text => <li key={text}>{text}</li>)}
+      </ul> : <p>저장한 편집본이 채널 규격을 충족합니다.</p>}
+      <div className="actions">
+        {detail.validation.errors.length > 0 && <button onClick={() => setView('write')}>문구 수정</button>}
+        {!approved && <button className="primary" disabled={busy || detail.validation.errors.length > 0}
+          onClick={() => void saveReview('reviewed', detail.review_note, detail.review_on)}>검토 완료로 표시</button>}
+        <a className="button ghost" href={campaignLink(campaignId, new URLSearchParams({ tab: 'facts' }))}>교재 사실표 확인</a>
+      </div>
+      <h3>파일 저장과 복사</h3>
+      {!approved && <p className="subtle">검토 완료로 표시하면 문구를 복사하거나 내려받을 수 있습니다.</p>}
+      <div className="actions">
+        {design && <button className="primary" disabled={busy || !approved} onClick={() => void exportFile('docx')}>Word 다운로드</button>}
+        <button className={design ? undefined : 'primary'} disabled={busy || !approved} onClick={() => void exportFile('txt', true)}>문구 복사</button>
+        <button disabled={busy || !approved} onClick={() => void exportFile('txt')}>텍스트 다운로드</button>
+        <button disabled={busy || !approved} onClick={() => void exportFile('md')}>Markdown 다운로드</button>
+      </div>
+      <details className="spaced"><summary>검토 일정·메모</summary>
         <form className="form-stack" key={`${detail.id}-${detail.review_note}-${detail.state}-${detail.review_on}`} onSubmit={changeReview}>
           <label>상태<select name="state" defaultValue={detail.state === 'exported' ? 'reviewed' : detail.state}>
             {(['writing', 'review_needed', 'reviewed'] as DraftState[]).map(state => <option key={state} value={state}>{draftStates[state]}</option>)}
@@ -267,12 +330,6 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
           <label>검토 예정일<input name="review_on" type="date" defaultValue={detail.review_on ?? ''} /></label>
           <button disabled={busy}>검토 상태 저장</button>
         </form>
-        <div className="actions">
-          <button disabled={busy || !approved} onClick={() => void exportFile('txt', true)}>텍스트 복사</button>
-          <button disabled={busy || !approved} onClick={() => void exportFile('txt')}>텍스트 다운로드</button>
-          <button disabled={busy || !approved} onClick={() => void exportFile('md')}>Markdown 다운로드</button>
-          {design && <button disabled={busy || !approved} onClick={() => void exportFile('docx')}>Word 다운로드</button>}
-        </div>
       </details>
       <details className="spaced" open={new URLSearchParams(window.location.search).has('revision') ? true : undefined}><summary>편집 이력과 복원</summary>
         <ul className="plain-list">{detail.history.map(item => <li key={item.id} className="list-row">
@@ -320,6 +377,5 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
         </li>)}</ul>
       </details>
     </section>
-    <GenerationPanel campaignId={campaignId} request={request} content={content} draft={detail} beforePreview={flush} applyDraft={applyDraft} />
   </>;
 }

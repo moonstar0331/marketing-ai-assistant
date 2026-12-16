@@ -149,6 +149,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
     app.mount("/assets", StaticFiles(directory=settings.static_dir / "assets", check_dir=False), name="assets")
 
     @app.get("/", include_in_schema=False)
+    @app.get("/settings", include_in_schema=False)
     @app.get("/campaigns", include_in_schema=False)
     @app.get("/campaigns/{campaign_id}", include_in_schema=False)
     def browser_screen():

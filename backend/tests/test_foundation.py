@@ -78,7 +78,7 @@ class BrowserTests(unittest.TestCase):
         self.client = self.enterContext(TestClient(create_app(settings), base_url=self.origin))
 
     def test_browser_routes_do_not_replace_api_errors(self):
-        for path in ("/", "/campaigns", "/campaigns/example"):
+        for path in ("/", "/campaigns", "/campaigns/new", "/campaigns/example", "/settings"):
             result = self.client.get(path)
             self.assertEqual(result.status_code, 200)
             self.assertIn("<title>Fixture</title>", result.text)
