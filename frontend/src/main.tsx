@@ -4,7 +4,7 @@ import { localApi } from './api';
 import { CampaignDetail, Campaigns, NewCampaign } from './campaigns';
 import { Logo } from './logo';
 import { SettingsPage } from './settings-page';
-import { applyTheme, initialTheme } from './theme';
+import { applyTheme, initialTheme, useTheme } from './theme';
 import { WorkspaceHome } from './workspace-home';
 import './styles.css';
 
@@ -33,6 +33,7 @@ async function loadScreen(): Promise<Screen> {
 
 function App() {
   const [screen, setScreen] = useState<Screen>({ state: 'loading' });
+  const { theme, toggle } = useTheme();
   const pathname = window.location.pathname;
   const campaign = pathname === '/campaigns' || pathname.startsWith('/campaigns/');
   const campaignId = campaign ? pathname.split('/')[2] : undefined;
@@ -68,6 +69,11 @@ function App() {
           <a href="/campaigns" aria-current={campaign ? 'page' : undefined}>캠페인</a>
           <a href="/settings" aria-current={settings ? 'page' : undefined}>설정</a>
         </nav>}
+        <button type="button" className="ghost theme-toggle" aria-label="다크 모드" aria-pressed={theme === 'dark'}
+          title={theme === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'} onClick={toggle}>
+          <span className="theme-symbol" aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span>
+          <span className="theme-label" aria-hidden="true">다크 모드</span>
+        </button>
       </header>
       <main id="main-content" tabIndex={-1}>
         {screen.state !== 'ready' && <>

@@ -68,7 +68,7 @@ class Facts:
         if db is None:
             with connection(self.database) as reader:
                 return self.table(campaign_id, reader)
-        if not db.execute("SELECT 1 FROM campaigns WHERE id = ?", (campaign_id,)).fetchone():
+        if not db.execute("SELECT 1 FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone():
             raise KeyError(campaign_id)
         candidates = _candidates(active_evidence(db, campaign_id))
         reviews = {}

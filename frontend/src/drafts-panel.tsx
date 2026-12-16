@@ -6,6 +6,7 @@ import { ExternalPermission } from './external-permission';
 import { GenerationPanel } from './generation-panel';
 import { sourceLabel } from './source-viewer';
 import { ViewSwitch } from './view-switch';
+import { RemoveButton } from './trash';
 
 type Edit = Pick<Revision, 'fields' | 'rules' | 'citations'>;
 const editable = (revision: Revision): Edit => ({ fields: revision.fields, rules: revision.rules, citations: revision.citations });
@@ -22,6 +23,7 @@ export function DraftsPanel({ campaignId, request }: { campaignId: string; reque
   const [error, setError] = useState('');
   const [showCreate, setShowCreate] = useState(query.has('channel'));
   const [creating, setCreating] = useState(false);
+  const [removed, setRemoved] = useState(false);
   const linked = query.get('draft');
   const path = `${campaignApi(campaignId)}/content`;
 
@@ -69,12 +71,19 @@ export function DraftsPanel({ campaignId, request }: { campaignId: string; reque
           {Object.entries(index.templates).map(([key, item]) => <option key={key} value={key}>{item.name}</option>)}
         </select></label><button className="primary align-end" disabled={creating}>문구 만들기</button>
       </form>
+      {removed && <p role="status">문구를 휴지통으로 이동했습니다. <a href="/settings#trash-title">휴지통 열기</a></p>}
       <ul className="plain-list">
-        {index.drafts.map(item => <li key={item.id} className="work-list-row">
+        {index.drafts.map(item => <li key={item.id} className="work-list-row removable-row">
           <a href={campaignLink(campaignId, new URLSearchParams({ tab: 'content', draft: item.id }))}>
             <strong>{item.fields.title || item.fields.copy || item.fields.body || '작성 중인 문구'}</strong>
             <small>{index.templates[item.channel].name} · {draftStates[item.state]}</small>
           </a>
+          <RemoveButton request={request} url={`${path}/${encodeURIComponent(item.id)}`} label="문구 삭제"
+            title={(item.fields.title || item.fields.copy || item.fields.body || index.templates[item.channel].name).slice(0, 120)}
+            onError={setError} onRemoved={() => {
+              setRemoved(true);
+              setIndex(current => current && { ...current, drafts: current.drafts.filter(draft => draft.id !== item.id) });
+            }} />
         </li>)}
       </ul>
       {error && <p className="error-text" role="alert">{error}</p>}

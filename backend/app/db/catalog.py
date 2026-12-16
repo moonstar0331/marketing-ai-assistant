@@ -20,11 +20,11 @@ class Catalog:
 
     def campaigns(self) -> list[dict]:
         with connection(self.database) as db:
-            return [dict(row) for row in db.execute(CAMPAIGN_SELECT + " ORDER BY last_opened DESC, created_at DESC")]
+            return [dict(row) for row in db.execute(CAMPAIGN_SELECT + " WHERE c.deleted_at IS NULL ORDER BY last_opened DESC, created_at DESC")]
 
     def campaign(self, campaign_id: str) -> dict:
         with connection(self.database) as db:
-            row = db.execute(CAMPAIGN_SELECT + " WHERE c.id = ?", (campaign_id,)).fetchone()
+            row = db.execute(CAMPAIGN_SELECT + " WHERE c.id = ? AND c.deleted_at IS NULL", (campaign_id,)).fetchone()
             if row is None:
                 raise KeyError(campaign_id)
             return dict(row)
@@ -51,7 +51,7 @@ class Catalog:
         with transaction(self.database) as db:
             changed = db.execute(
                 """UPDATE campaigns SET title = ?, external_memo_sha = CASE WHEN notes = ? THEN external_memo_sha END,
-                   notes = ?, deadline = ? WHERE id = ?""",
+                   notes = ?, deadline = ? WHERE id = ? AND deleted_at IS NULL""",
                 (title, notes, notes, deadline, campaign_id),
             ).rowcount
             if not changed:
@@ -60,5 +60,5 @@ class Catalog:
 
     def open(self, campaign_id: str) -> None:
         with transaction(self.database) as db:
-            if not db.execute("UPDATE campaigns SET last_opened = ? WHERE id = ?", (now(), campaign_id)).rowcount:
+            if not db.execute("UPDATE campaigns SET last_opened = ? WHERE id = ? AND deleted_at IS NULL", (now(), campaign_id)).rowcount:
                 raise KeyError(campaign_id)

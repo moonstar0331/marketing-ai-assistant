@@ -23,6 +23,7 @@ VERSION_SELECT = """
     JOIN jobs j ON j.id = v.job_id JOIN campaigns c ON c.id = d.campaign_id
     JOIN editions e ON e.id = c.edition_id
 """
+ACTIVE_VERSIONS = VERSION_SELECT + " WHERE d.deleted_at IS NULL AND c.deleted_at IS NULL"
 
 
 class Documents:
@@ -39,7 +40,7 @@ class Documents:
     def list(self, campaign_id: str) -> list[dict]:
         with connection(self.database) as db:
             rows = db.execute(
-                VERSION_SELECT + " WHERE d.campaign_id = ? ORDER BY d.created_at DESC, v.version DESC", (campaign_id,),
+                ACTIVE_VERSIONS + " AND d.campaign_id = ? ORDER BY d.created_at DESC, v.version DESC", (campaign_id,),
             ).fetchall()
             versions = [self._version_summary(db, row) for row in rows]
         documents = {}
@@ -66,17 +67,17 @@ class Documents:
         document_id: str | None = None,
     ) -> tuple[dict, bool]:
         with transaction(self.database) as db:
-            if not db.execute("SELECT 1 FROM campaigns WHERE id = ?", (campaign_id,)).fetchone():
+            if not db.execute("SELECT 1 FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone():
                 raise KeyError(campaign_id)
             if document_id is not None:
-                if not db.execute("SELECT 1 FROM documents WHERE id = ? AND campaign_id = ?", (document_id, campaign_id)).fetchone():
+                if not db.execute("SELECT 1 FROM documents WHERE id = ? AND campaign_id = ? AND deleted_at IS NULL", (document_id, campaign_id)).fetchone():
                     raise KeyError(document_id)
                 duplicate = db.execute(
-                    VERSION_SELECT + " WHERE d.id = ? AND v.original_sha = ?", (document_id, digest),
+                    ACTIVE_VERSIONS + " AND d.id = ? AND v.original_sha = ?", (document_id, digest),
                 ).fetchone()
             else:
                 duplicate = db.execute(
-                    VERSION_SELECT + " WHERE d.campaign_id = ? AND v.original_sha = ? LIMIT 1", (campaign_id, digest),
+                    ACTIVE_VERSIONS + " AND d.campaign_id = ? AND v.original_sha = ? LIMIT 1", (campaign_id, digest),
                 ).fetchone()
             if duplicate is not None:
                 return self._version_summary(db, duplicate), False
@@ -185,7 +186,7 @@ class Documents:
 
     @staticmethod
     def _version(db: Connection, campaign_id: str, version_id: str):
-        row = db.execute(VERSION_SELECT + " WHERE d.campaign_id = ? AND v.id = ?", (campaign_id, version_id)).fetchone()
+        row = db.execute(ACTIVE_VERSIONS + " AND d.campaign_id = ? AND v.id = ?", (campaign_id, version_id)).fetchone()
         if row is None:
             raise KeyError(version_id)
         return row

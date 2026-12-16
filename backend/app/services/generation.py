@@ -37,6 +37,10 @@ PRESS_SYSTEM = (
     "문구에 발췌 번호를 쓰지 말고 실제로 사용한 번호를 citations에 적으세요. 확인할 질문이 없으면 questions는 빈 배열입니다."
 )
 PENDING = {"preview", "queued", "running"}
+VISIBLE_REQUESTS = """
+    SELECT g.* FROM generation_requests g JOIN campaigns c ON c.id = g.campaign_id
+    LEFT JOIN drafts d ON d.id = g.draft_id WHERE c.deleted_at IS NULL AND d.deleted_at IS NULL
+"""
 
 
 def _decoded(row) -> dict:
@@ -142,7 +146,7 @@ class Generation:
 
     @staticmethod
     def row(db: Connection, campaign_id: str, request_id: str) -> dict:
-        row = db.execute("SELECT * FROM generation_requests WHERE id = ? AND campaign_id = ?", (request_id, campaign_id)).fetchone()
+        row = db.execute(VISIBLE_REQUESTS + " AND g.id = ? AND g.campaign_id = ?", (request_id, campaign_id)).fetchone()
         if row is None:
             raise KeyError(request_id)
         return _decoded(row)
@@ -152,7 +156,7 @@ class Generation:
             return self.row(db, campaign_id, request_id)
 
     def recent(self, campaign_id, draft_id=None, *, questions_only=False):
-        where = "campaign_id = ?"
+        where = " AND g.campaign_id = ?"
         parameters = [campaign_id]
         if draft_id:
             where += " AND draft_id = ?"
@@ -160,8 +164,8 @@ class Generation:
         elif questions_only:
             where += " AND purpose = 'question'"
         with connection(self.database) as db:
-            rows = db.execute("SELECT * FROM generation_requests WHERE " + where +
-                              " ORDER BY (status IN ('queued', 'running')) DESC, created_at DESC LIMIT 20", parameters)
+            rows = db.execute(VISIBLE_REQUESTS + where +
+                              " ORDER BY (g.status IN ('queued', 'running')) DESC, g.created_at DESC LIMIT 20", parameters)
             return [_decoded(row) for row in rows]
 
     def options(self, campaign_id):
@@ -182,7 +186,7 @@ class Generation:
     def preview(self, campaign_id, purpose, provider, draft_id, question, candidate_ids, source_ids, related_revision_id,
                 include_memo=False, previous_request_id=None):
         with transaction(self.database) as db:
-            campaign = db.execute("SELECT is_demo FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+            campaign = db.execute("SELECT is_demo FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone()
             if campaign is None:
                 raise KeyError(campaign_id)
             if provider == "demo" and not campaign["is_demo"]:
@@ -221,7 +225,8 @@ class Generation:
             related = None
             if related_revision_id:
                 row = db.execute(
-                    "SELECT r.*, d.channel FROM draft_revisions r JOIN drafts d ON d.id = r.draft_id WHERE r.id = ? AND d.campaign_id = ?",
+                    """SELECT r.*, d.channel FROM draft_revisions r JOIN drafts d ON d.id = r.draft_id
+                       WHERE r.id = ? AND d.campaign_id = ? AND d.deleted_at IS NULL""",
                     (related_revision_id, campaign_id),
                 ).fetchone()
                 if row is None:
@@ -278,6 +283,11 @@ class Generation:
             selected.update(turn["facts"])
         if cited - sources or selected - facts:
             raise Conflict("미리보기 이후 근거가 변경되었습니다. 현재 사실과 자료로 다시 요청해 주세요.")
+        if context["related"] and not db.execute(
+            """SELECT 1 FROM draft_revisions r JOIN drafts d ON d.id = r.draft_id
+               WHERE r.id = ? AND d.campaign_id = ? AND d.deleted_at IS NULL""", (context["related"]["id"], campaign_id),
+        ).fetchone():
+            raise Conflict("참고 문구가 휴지통으로 이동했습니다. 현재 문구로 다시 요청해 주세요.")
 
     def transition(self, campaign_id, request_id, start, external_confirmation=None):
         with transaction(self.database) as db:
@@ -423,6 +433,11 @@ class Generation:
         except (ValueError, TypeError, KeyError):
             status, error = "failed", "모델 응답의 형식, 인용 또는 수치가 검증을 통과하지 못했습니다."
         with transaction(self.database) as db:
+            if status == "succeeded":
+                try:
+                    self._check_context(db, run["campaign_id"], context)
+                except (Conflict, KeyError):
+                    status, result, error = "failed", None, "실행 중 근거가 변경되었습니다. 현재 자료로 다시 요청해 주세요."
             db.execute(
                 """UPDATE generation_requests SET status = ?, result = ?, error = ?, usage = ?, elapsed_ms = ?
                    WHERE id = ? AND status = 'running'""",

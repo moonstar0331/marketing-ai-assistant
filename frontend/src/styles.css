@@ -94,6 +94,8 @@ a { color: var(--accent-text); text-underline-offset: .2em; }
 .app-header nav a { display: flex; align-items: center; justify-content: center; padding: .4rem 1rem; color: var(--ink-soft); font-weight: 700; text-decoration: none; border-bottom: 3px solid transparent; }
 .app-header nav a:hover { color: var(--ink); background: var(--accent-wash); }
 .app-header nav a[aria-current] { color: var(--accent-text); border-bottom-color: var(--accent); }
+.theme-toggle { margin-inline-start: auto; display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; }
+.theme-symbol { font-size: 1.1rem; line-height: 1; }
 .model-pill { display: inline-flex; align-items: center; gap: .4rem; padding: .25rem .7rem; color: var(--ink-soft); background: var(--card-alt); border: 1px solid var(--line); border-radius: 999px; font-size: .82rem; font-weight: 650; }
 .model-pill::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: var(--line-strong); }
 .model-pill.ready::before { background: var(--ok); }
@@ -237,6 +239,12 @@ small { font-size: .82rem; }
 .work-list-row a:hover strong { text-decoration: underline; text-underline-offset: .2em; }
 .work-list-row small { display: block; }
 .work-list-row strong { display: block; }
+.removable-row { display: flex; align-items: center; gap: .65rem; }
+.removable-row > a, .removed-item { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.removed-item { margin-inline-end: auto; }
+.remove-button { flex: 0 0 auto; white-space: nowrap; }
+.remove-button:hover { color: var(--bad); border-color: var(--bad); }
+#trash-title { scroll-margin-top: 5rem; }
 .list-row, .search-results li, .document-entry { padding: .85rem .6rem; border-bottom: 1px solid var(--line); border-radius: .4rem; transition: background-color .12s; }
 .list-row:hover { background: var(--card-alt); }
 .list-row > a:first-child { font-weight: 700; }
@@ -312,7 +320,10 @@ table.metrics tbody th[scope="row"] { min-width: 9.5rem; }
 }
 
 .brand-sub { margin-left: .75rem; padding-left: .75rem; border-left: 1px solid var(--line-strong); color: var(--ink-soft); font-weight: 650; font-size: .9rem; white-space: nowrap; }
-@media (max-width: 580px) { .brand-sub { display: none; } }
+@media (max-width: 580px) {
+  .brand-sub, .theme-label { display: none; }
+  .theme-toggle { justify-content: center; min-width: 2.5rem; padding-inline: .45rem; }
+}
 @media (max-width: 350px) {
   .app-header { gap: .2rem; padding-inline: .9rem; }
   .app-header nav { gap: 0; }

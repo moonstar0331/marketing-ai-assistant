@@ -4,6 +4,8 @@ Windows 개인 PC에서 브라우저로 여는 로컬 웹앱입니다. 교육 �
 
 교재 자료를 올려 근거와 사실을 확인한 뒤, 홍보 문구를 작성·검토하고 광고 성과를 비교할 수 있습니다. **홈**은 이어갈 일과 일정을, **캠페인**은 자료 준비·문구 만들기·광고 성과를, **설정**은 백업·복원과 AI 연결을 모아 보여줍니다. [교재 마케팅 작업실 소개](marketing-ai-assistant-introduction.md)
 
+캠페인 목록, 문구 목록과 등록 자료 목록에서 항목을 삭제할 수 있습니다. 삭제한 항목은 **설정 → 휴지통**에서 복원합니다. 자료를 삭제하면 모든 버전이 근거 검색과 새 초안 작성에서 제외됩니다. 헤더의 **다크 모드** 버튼으로 어느 화면에서든 밝기 모드를 바꿀 수 있습니다.
+
 ## 시작하기
 
 ### 내 PC에서 바로 실행
@@ -114,7 +116,16 @@ ollama list
 
 ### 외부 GPT 연결(선택)
 
-기본은 로컬 모델만 쓰며 외부 전송은 꺼져 있습니다. 조직의 외부 처리 승인과 테스트 키를 받은 경우에만 `.env`에 `APP_OPENAI_MODEL`(`gpt-`로 시작하는 모델명)과 `APP_OPENAI_KEY_FILE`(저장소 밖의 키 파일 경로)을 적고 `scripts/start.ps1 -OpenAI`로 실행합니다. **설정 → 외부 GPT**에서 승인 확인 후 켜고, 교재 자료의 발췌·문구·메모마다 전송 권한을 허용한 뒤 요청 미리보기에서 보낼 내용을 확인하고 동의해야 전송됩니다. [T28 설명](education-marketing-ai-assistant-ai-technology.md#t28-선택형-gpt-연결)
+PC 로컬 모델만 쓸 때는 아래 두 항목을 비워 둡니다. 조직의 외부 처리 승인과 OpenAI API 키를 받았다면, 저장소 밖에 `openai-api-key.txt`를 만들고 발급받은 키만 한 줄로 저장합니다. [OpenAI API 키 발급 안내](https://developers.openai.com/api/docs/quickstart#create-and-export-an-api-key)
+
+```dotenv
+APP_OPENAI_MODEL=gpt-5.4-mini
+APP_OPENAI_KEY_FILE=C:/Users/your-name/openai-api-key.txt
+```
+
+첫 줄은 API 모델 ID이고, 둘째 줄은 방금 만든 파일의 실제 경로입니다. Docker로 실행할 때는 `.\scripts\start.ps1 -OpenAI`를 사용합니다. **설정 → 외부 GPT**에서 연결을 켠 뒤 발췌·문구·메모의 전송을 허용하고, 요청 미리보기에서 보낼 내용을 확인합니다. [지원 모델](https://developers.openai.com/api/docs/models/gpt-5.4-mini) · [앱의 전송 범위](education-marketing-ai-assistant-ai-technology.md#t28-선택형-gpt-연결)
+
+OpenAI는 **ChatGPT로 로그인**하고 사용 자격이 있는 구독으로 모델을 호출하는 방식도 제공합니다. 이 앱에서 그 방식을 사용하려면 별도의 OAuth 연동과 계정 자격 검증이 필요합니다. [ChatGPT 로그인 설계 검토](education-marketing-ai-assistant-design.md#chatgpt-로그인-연결-검토)
 
 ### macOS와 Linux의 Bash
 

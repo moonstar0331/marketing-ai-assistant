@@ -13,10 +13,12 @@ from app.api.editorial import editorial_router
 from app.api.external import external_router
 from app.api.recovery import recovery_router
 from app.api.sessions import COOKIE_NAME, SESSION_SECONDS, Sessions, csrf_token
+from app.api.trash import trash_router
 from app.config import Settings
 from app.db.catalog import Catalog
 from app.db.documents import Conflict, Documents
 from app.db.recovery import Recovery
+from app.db.trash import Trash
 from app.db.workspace import Workspace
 from app.ingestion.formats import MAX_REQUEST_BYTES
 from app.services.ads import MAX_AD_FILE_BYTES, Ads
@@ -151,6 +153,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
     app.include_router(external_router(external, writable_session))
     app.include_router(ads_router(catalog, ads, writable_session))
     app.include_router(recovery_router(recovery, writable_session))
+    app.include_router(trash_router(Trash(workspace.database), writable_session))
     app.mount("/assets", StaticFiles(directory=settings.static_dir / "assets", check_dir=False), name="assets")
 
     @app.get("/", include_in_schema=False)

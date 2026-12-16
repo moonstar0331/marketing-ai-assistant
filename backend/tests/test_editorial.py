@@ -64,6 +64,47 @@ class EditorialTests(unittest.TestCase):
         self.assertEqual([(item["campaign_id"], item["tab"], item["title"]) for item in suggestions],
                          [(campaign["id"], "documents", "교재 자료 등록")])
 
+    def test_trash_hides_documents_and_drafts_and_restores_their_versions(self):
+        path, campaign_id = self.demo()
+        candidate = self.confirm(path, "items", "120")
+        source = candidate["source"]
+        document = next(item for item in self.client.get(path + "/documents").json()
+                        if item["versions"][0]["id"] == source["version_id"])
+        draft = self.write("POST", path + "/content", {"channel": "press"}, code=201)
+        draft_url = path + "/content/" + draft["id"]
+        preview = self.write("POST", path + "/generation", {
+            "purpose": "draft", "provider": "demo", "draft_id": draft["id"], "candidate_ids": [candidate["id"]],
+        }, code=201)
+        document_url = path + "/documents/" + document["id"]
+        original = path + f"/versions/{source['version_id']}/original"
+        self.assertEqual(self.client.delete(document_url, headers={"Origin": ORIGIN}).status_code, 403)
+        other, _ = self.demo()
+        self.write("DELETE", other + "/documents/" + document["id"], code=404)
+        self.write("DELETE", document_url, code=204)
+        self.assertNotIn(document["id"], {item["id"] for item in self.client.get(path + "/documents").json()})
+        self.assertEqual(self.client.get(original).status_code, 404)
+        options = self.client.get(path + "/generation/options").json()
+        self.assertNotIn(source["revision_id"], {item["revision_id"] for item in options["sources"]})
+        self.assertFalse(next(item for item in options["facts"] if item["field"] == "items")["confirmed"])
+        self.write("POST", path + f"/generation/{preview['id']}/start", code=409)
+        self.write("DELETE", draft_url, code=204)
+        self.assertEqual(self.client.get(draft_url).status_code, 404)
+        self.assertEqual(self.client.get(path + "/generation").json(), [])
+
+        self.write("DELETE", path, code=204)
+        self.assertNotIn(campaign_id, {item["id"] for item in self.client.get("/api/campaigns").json()})
+        self.assertEqual(self.client.get(path + "/ads/overview").status_code, 404)
+        self.assertEqual([item["kind"] for item in self.client.get("/api/trash").json()], ["campaign"])
+        self.write("POST", f"/api/trash/draft/{draft['id']}/restore", code=404)
+        self.write("POST", f"/api/trash/campaign/{campaign_id}/restore", code=204)
+        self.assertEqual({item["kind"] for item in self.client.get("/api/trash").json()}, {"document", "draft"})
+        self.write("POST", f"/api/trash/document/{document['id']}/restore", code=204)
+        self.write("POST", f"/api/trash/draft/{draft['id']}/restore", code=204)
+        self.assertEqual(self.client.get(original).status_code, 200)
+        self.assertEqual(self.client.get(draft_url).json()["current_revision_id"], draft["current_revision_id"])
+        self.assertEqual(self.client.get(path + f"/generation/{preview['id']}").json()["status"], "cancelled")
+        self.assertEqual(self.client.get("/api/trash").json(), [])
+
     def test_press_request_uses_bibliographic_cells_without_confirming_the_fact_table(self):
         campaign = self.write("POST", "/api/campaigns", {"book_title": "해봄 과학", "edition": "초판", "title": "신간 출간"}, code=201)
         path = f"/api/campaigns/{campaign['id']}"

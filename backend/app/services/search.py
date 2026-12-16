@@ -21,7 +21,7 @@ SOURCE_SELECT = """
     FROM source_revisions r JOIN source_blocks b ON b.current_revision_id = r.id
     JOIN document_versions v ON v.id = b.version_id JOIN documents d ON d.id = v.document_id
     JOIN campaigns c ON c.id = d.campaign_id JOIN editions e ON e.id = c.edition_id
-    JOIN books bk ON bk.id = e.book_id WHERE v.approved = 1
+    JOIN books bk ON bk.id = e.book_id WHERE v.approved = 1 AND d.deleted_at IS NULL AND c.deleted_at IS NULL
 """
 
 

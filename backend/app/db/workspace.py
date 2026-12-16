@@ -117,7 +117,10 @@ class Workspace:
         with transaction(self.database) as db:
             changed = db.execute(
                 """UPDATE jobs SET status = 'queued' WHERE id = ? AND status IN ('failed', 'partial', 'cancelled')
-                   AND EXISTS (SELECT 1 FROM job_units WHERE job_id = ? AND status <> 'completed')""",
+                   AND EXISTS (SELECT 1 FROM job_units WHERE job_id = ? AND status <> 'completed')
+                   AND NOT EXISTS (SELECT 1 FROM document_versions v JOIN documents d ON d.id = v.document_id
+                       JOIN campaigns c ON c.id = d.campaign_id WHERE v.job_id = jobs.id
+                       AND (d.deleted_at IS NOT NULL OR c.deleted_at IS NOT NULL))""",
                 (job_id, job_id),
             ).rowcount
             if changed:

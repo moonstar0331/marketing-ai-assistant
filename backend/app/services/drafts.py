@@ -31,7 +31,9 @@ class Drafts:
 
     @staticmethod
     def get_row(db: Connection, campaign_id: str, draft_id: str):
-        row = db.execute("SELECT * FROM drafts WHERE id = ? AND campaign_id = ?", (draft_id, campaign_id)).fetchone()
+        row = db.execute("""SELECT d.* FROM drafts d JOIN campaigns c ON c.id = d.campaign_id
+                            WHERE d.id = ? AND c.id = ? AND d.deleted_at IS NULL AND c.deleted_at IS NULL""",
+                         (draft_id, campaign_id)).fetchone()
         if row is None:
             raise KeyError(draft_id)
         return row
@@ -70,7 +72,7 @@ class Drafts:
             raise KeyError(channel)
         draft_id = str(uuid4())
         with transaction(self.database) as db:
-            if not db.execute("SELECT 1 FROM campaigns WHERE id = ?", (campaign_id,)).fetchone():
+            if not db.execute("SELECT 1 FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone():
                 raise KeyError(campaign_id)
             db.execute("INSERT INTO drafts (id, campaign_id, channel, created_at) VALUES (?, ?, ?, ?)", (draft_id, campaign_id, channel, now()))
             self.append(db, self.get_row(db, campaign_id, draft_id), dict.fromkeys(template.fields, ""),
@@ -81,7 +83,7 @@ class Drafts:
         with connection(self.database) as db:
             rows = db.execute(
                 """SELECT d.*, r.fields, r.external_allowed, r.created_at AS updated_at FROM drafts d JOIN draft_revisions r ON d.current_revision_id = r.id
-                   WHERE d.campaign_id = ? ORDER BY r.id DESC""", (campaign_id,),
+                   WHERE d.campaign_id = ? AND d.deleted_at IS NULL ORDER BY r.id DESC""", (campaign_id,),
             ).fetchall()
         return [{**dict(item), "fields": json.loads(item["fields"])} for item in rows]
 
@@ -89,7 +91,7 @@ class Drafts:
         with connection(self.database) as db:
             return [dict(row) for row in db.execute(
                 """SELECT p.* FROM publication_records p JOIN drafts d ON d.id = p.draft_id
-                   WHERE d.campaign_id = ? ORDER BY p.id DESC""", (campaign_id,),
+                   WHERE d.campaign_id = ? AND d.deleted_at IS NULL ORDER BY p.id DESC""", (campaign_id,),
             )]
 
     @staticmethod
@@ -119,7 +121,8 @@ class Drafts:
             )]
             origin = db.execute(
                 """SELECT d.id AS draft_id, d.campaign_id, c.title, r.id AS revision_id, r.version FROM draft_revisions r
-                   JOIN drafts d ON d.id = r.draft_id JOIN campaigns c ON c.id = d.campaign_id WHERE r.id = ?""",
+                   JOIN drafts d ON d.id = r.draft_id JOIN campaigns c ON c.id = d.campaign_id
+                   WHERE r.id = ? AND d.deleted_at IS NULL AND c.deleted_at IS NULL""",
                 (revision["reused_from"],),
             ).fetchone()
             return {**dict(draft), "revision": revision, "history": history, "publications": publications,
@@ -186,7 +189,7 @@ class Drafts:
         rows = db.execute(
             """SELECT r.id, r.fields, d.channel, d.campaign_id, c.title, d.id AS draft_id
                FROM drafts d JOIN campaigns c ON c.id = d.campaign_id JOIN draft_revisions r ON r.id = d.current_revision_id
-               WHERE d.state IN ('reviewed', 'exported')
+               WHERE d.state IN ('reviewed', 'exported') AND d.deleted_at IS NULL AND c.deleted_at IS NULL
                AND c.edition_id = (SELECT edition_id FROM campaigns WHERE id = ?) ORDER BY r.id DESC""", (campaign_id,),
         )
         return [{**dict(row), "fields": {key: text for key, text in json.loads(row["fields"]).items()

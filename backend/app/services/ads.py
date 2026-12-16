@@ -74,7 +74,7 @@ class Ads:
 
     def register_sample(self, campaign_id: str, name: str) -> dict:
         with connection(self.database) as db:
-            campaign = db.execute("SELECT is_demo FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+            campaign = db.execute("SELECT is_demo FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone()
         if campaign is None:
             raise KeyError(campaign_id)
         if not campaign["is_demo"]:
@@ -186,7 +186,7 @@ class Ads:
         parsed = [] if problems else normalise(table, mapping, profile)
         with connection(self.database) as db:
             db.execute("BEGIN")
-            if db.execute("SELECT 1 FROM campaigns WHERE id = ?", (campaign_id,)).fetchone() is None:
+            if db.execute("SELECT 1 FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone() is None:
                 raise KeyError(campaign_id)
             entries = self._classify(db, campaign_id, parsed, profile)
             known = db.execute("SELECT filename, created_at FROM ad_imports WHERE campaign_id = ? AND file_sha = ? ORDER BY created_at DESC LIMIT 1",
@@ -231,7 +231,7 @@ class Ads:
         selected = set(update_keys)
         confirmation = _digest((filename, mapping, profile, table.sheet, table.encoding, table.delimiter, fingerprint, sorted(selected)))
         with transaction(self.database) as db:  # all rows or none: a failure rolls the whole import back
-            if db.execute("SELECT 1 FROM campaigns WHERE id = ?", (campaign_id,)).fetchone() is None:
+            if db.execute("SELECT 1 FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone() is None:
                 raise KeyError(campaign_id)
             done = db.execute("SELECT * FROM ad_imports WHERE id = ?", (import_id,)).fetchone()
             if done is not None:  # the same confirmation retried after a lost response: report the stored outcome
@@ -395,12 +395,14 @@ class Ads:
     # ---- analysis ------------------------------------------------------------------------------------------------------
     @staticmethod
     def _scope(db, campaign_id: str, scope: str) -> list[str]:
-        campaign = db.execute("SELECT e.book_id FROM campaigns c JOIN editions e ON e.id = c.edition_id WHERE c.id = ?", (campaign_id,)).fetchone()
+        campaign = db.execute("""SELECT e.book_id FROM campaigns c JOIN editions e ON e.id = c.edition_id
+                                 WHERE c.id = ? AND c.deleted_at IS NULL""", (campaign_id,)).fetchone()
         if campaign is None:
             raise KeyError(campaign_id)
         if scope == "campaign":
             return [campaign_id]
-        return [row[0] for row in db.execute("SELECT c.id FROM campaigns c JOIN editions e ON e.id = c.edition_id WHERE e.book_id = ?", (campaign["book_id"],))]
+        return [row[0] for row in db.execute("""SELECT c.id FROM campaigns c JOIN editions e ON e.id = c.edition_id
+                                                WHERE e.book_id = ? AND c.deleted_at IS NULL""", (campaign["book_id"],))]
 
     def _effective(self, db, campaign_ids: list[str]):
         usable, everything, held = [], [], set()
@@ -604,7 +606,7 @@ class Ads:
         title = group["creatives"][0] if len(group["creatives"]) == 1 else label
         draft_id = str(uuid4())
         with transaction(self.database) as db:
-            if db.execute("SELECT 1 FROM campaigns WHERE id = ?", (campaign_id,)).fetchone() is None:
+            if db.execute("SELECT 1 FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone() is None:
                 raise KeyError(campaign_id)
             db.execute("INSERT INTO drafts (id, campaign_id, channel, created_at) VALUES (?, ?, ?, ?)", (draft_id, campaign_id, "ad", now()))
             self.drafts.append(db, self.drafts.get_row(db, campaign_id, draft_id), {**dict.fromkeys(template.fields, ""), "title": title},

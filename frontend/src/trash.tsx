@@ -1,0 +1,70 @@
+import { useEffect, useState } from 'react';
+import { errorMessage, type RequestApi } from './api';
+
+type TrashItem = { kind: 'campaign' | 'document' | 'draft'; id: string; title: string; campaign_title: string; deleted_at: string };
+const kinds = { campaign: '캠페인', document: '자료', draft: '문구' };
+
+export function RemoveButton({ request, url, label, title, description, onRemoved, onError }: {
+  request: RequestApi; url: string; label: string; title: string; description?: string;
+  onRemoved: () => void; onError: (message: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+
+  async function remove() {
+    if (!window.confirm(`‘${title}’ 항목을 휴지통으로 이동할까요?${description ? `\n${description}` : ''}\n설정의 휴지통에서 복원할 수 있습니다.`)) return;
+    setBusy(true);
+    onError('');
+    try {
+      await request(url, { method: 'DELETE' });
+      onRemoved();
+    } catch (error) { onError(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+
+  return <button type="button" className="ghost remove-button" aria-label={`${label} · ${title}`} disabled={busy}
+    onClick={() => void remove()}>{label}</button>;
+}
+
+export function TrashPanel({ request }: { request: RequestApi }) {
+  const [items, setItems] = useState<TrashItem[]>();
+  const [busy, setBusy] = useState('');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    void request<TrashItem[]>('/api/trash', { signal: controller.signal }).then(setItems).catch(failure => {
+      if (!controller.signal.aborted) setError(errorMessage(failure));
+    });
+    return () => controller.abort();
+  }, [request]);
+
+  async function restore(item: TrashItem) {
+    setBusy(item.id);
+    setMessage('');
+    setError('');
+    try {
+      await request(`/api/trash/${item.kind}/${encodeURIComponent(item.id)}/restore`, { method: 'POST' });
+      setItems(await request<TrashItem[]>('/api/trash'));
+      setMessage(`${kinds[item.kind]} 복원을 완료했습니다.`);
+    } catch (failure) { setError(errorMessage(failure)); }
+    finally { setBusy(''); }
+  }
+
+  return <section aria-labelledby="trash-title">
+    <h2 id="trash-title">휴지통</h2>
+    {error && <p className="error-text" role="alert">{error}</p>}
+    {message && <p role="status">{message}</p>}
+    {!items && !error && <p role="status">휴지통을 불러오는 중입니다.</p>}
+    {items?.length === 0 && <p>휴지통이 비어 있습니다.</p>}
+    {items && items.length > 0 && <ul className="plain-list">
+      {items.map(item => <li key={`${item.kind}-${item.id}`} className="work-list-row removable-row list-row">
+        <div className="removed-item">
+          <strong>{item.title.slice(0, 120) || '제목 없는 문구'}</strong>
+          <small>{kinds[item.kind]}{item.kind !== 'campaign' && ` · ${item.campaign_title}`} · {new Date(item.deleted_at).toLocaleDateString()}</small>
+        </div>
+        <button type="button" disabled={Boolean(busy)} aria-label={`복원 · ${item.title || '제목 없는 문구'}`}
+          onClick={() => void restore(item)}>복원</button>
+      </li>)}
+    </ul>}
+  </section>;
+}

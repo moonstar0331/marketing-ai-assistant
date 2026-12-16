@@ -39,7 +39,7 @@ class ExternalPolicy:
 
     @staticmethod
     def memo(db, campaign_id: str) -> dict:
-        row = db.execute("SELECT notes, external_memo_sha FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+        row = db.execute("SELECT notes, external_memo_sha FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone()
         if row is None:
             raise KeyError(campaign_id)
         text = row["notes"]
@@ -66,12 +66,14 @@ class ExternalPolicy:
             return db.execute(
                 """SELECT r.external_allowed, d.campaign_id, v.approved FROM source_revisions r
                    JOIN source_blocks b ON b.id = r.block_id JOIN document_versions v ON v.id = b.version_id
-                   JOIN documents d ON d.id = v.document_id WHERE r.id = ?""", (revision_id,),
+                   JOIN documents d ON d.id = v.document_id JOIN campaigns c ON c.id = d.campaign_id
+                   WHERE r.id = ? AND d.deleted_at IS NULL AND c.deleted_at IS NULL""", (revision_id,),
             ).fetchone()
         return db.execute(
             """SELECT r.*, d.campaign_id,
                       EXISTS (SELECT 1 FROM draft_ad_links WHERE draft_id = d.id) AS from_ads
-               FROM draft_revisions r JOIN drafts d ON d.id = r.draft_id WHERE r.id = ?""", (revision_id,),
+               FROM draft_revisions r JOIN drafts d ON d.id = r.draft_id JOIN campaigns c ON c.id = d.campaign_id
+               WHERE r.id = ? AND d.deleted_at IS NULL AND c.deleted_at IS NULL""", (revision_id,),
         ).fetchone()
 
     def permission(self, db, campaign_id: str, kind: str, revision_id: int) -> dict:
@@ -100,8 +102,9 @@ class ExternalPolicy:
         marks = ",".join("?" for _ in sources)
         count = db.execute(
             f"""SELECT COUNT(*) FROM source_revisions r JOIN source_blocks b ON b.id = r.block_id
-                JOIN document_versions v ON v.id = b.version_id
-                WHERE r.id IN ({marks}) AND r.external_allowed = 1 AND v.approved = 1""", list(sources),
+                JOIN document_versions v ON v.id = b.version_id JOIN documents d ON d.id = v.document_id
+                JOIN campaigns c ON c.id = d.campaign_id WHERE r.id IN ({marks}) AND r.external_allowed = 1
+                AND v.approved = 1 AND d.deleted_at IS NULL AND c.deleted_at IS NULL""", list(sources),
         ).fetchone()[0]
         if count != len(sources):
             raise Conflict("전송 승인이 없는 발췌 또는 그 발췌를 근거로 한 사실이 포함되어 있습니다.")

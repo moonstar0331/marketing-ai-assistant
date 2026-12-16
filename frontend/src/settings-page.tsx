@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { errorMessage, type RequestApi } from './api';
 import { ExternalSettings } from './external-settings';
-import { useTheme } from './theme';
+import { TrashPanel } from './trash';
 import { WorkspaceRecovery } from './workspace-recovery';
 
 type SystemStatus = {
@@ -19,7 +19,6 @@ export function SettingsPage({ request, close }: { request: RequestApi; close: (
   const [status, setStatus] = useState<SystemStatus>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const { theme, toggle } = useTheme();
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -37,7 +36,7 @@ export function SettingsPage({ request, close }: { request: RequestApi; close: (
   useEffect(() => {
     const controller = new AbortController();
     void refresh(controller.signal);
-    if (['#model-title', '#gpt-title'].includes(window.location.hash)) {
+    if (['#model-title', '#gpt-title', '#trash-title'].includes(window.location.hash)) {
       document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
     }
     return () => controller.abort();
@@ -66,10 +65,10 @@ export function SettingsPage({ request, close }: { request: RequestApi; close: (
           ))}</ul>
         </details>}
       </section>
-      <section aria-labelledby="display-title">
-        <h2 id="display-title">화면과 연결</h2>
+      <TrashPanel request={request} />
+      <section aria-labelledby="connection-title">
+        <h2 id="connection-title">브라우저 연결</h2>
         <div className="actions">
-          <button aria-pressed={theme === 'dark'} onClick={toggle}>다크 모드</button>
           <button onClick={close}>브라우저 연결 종료</button>
         </div>
       </section>

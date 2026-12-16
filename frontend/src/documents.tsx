@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type DocumentSummary, type IndexStatus, type RequestApi, type Version } from './api';
 import { SourceViewer } from './source-viewer';
+import { RemoveButton } from './trash';
 
 type ImportOutcome = { filename: string; error?: string; duplicate?: boolean; version?: Version };
 
@@ -20,14 +21,18 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
+  const [removed, setRemoved] = useState(false);
+  const refreshVersion = useRef(0);
   const path = campaignApi(campaignId);
   const refresh = useCallback(async () => {
+    const version = ++refreshVersion.current;
     try {
       const [items, status] = await Promise.all([request<DocumentSummary[]>(`${path}/documents`), request<IndexStatus>(`${path}/search/index`)]);
+      if (version !== refreshVersion.current) return;
       setDocuments(items);
       setIndex(status);
-    } catch (error) { setError(errorMessage(error)); }
-    finally { setLoading(false); }
+    } catch (error) { if (version === refreshVersion.current) setError(errorMessage(error)); }
+    finally { if (version === refreshVersion.current) setLoading(false); }
   }, [path, request]);
 
   useEffect(() => {
@@ -140,10 +145,20 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
             {documents.some(document => document.versions.some(version => version.active && version.approved)) &&
               <a className="button" href={campaignLink(campaignId, new URLSearchParams({ tab: 'content', channel: 'press_request' }))}>보도자료 요청서 작성</a>}
           </div>
+          {removed && <p role="status">자료를 휴지통으로 이동했습니다. <a href="/settings#trash-title">휴지통 열기</a></p>}
           {loading ? <p role="status">등록 자료를 불러오는 중입니다.</p> : documents.length === 0 && <p>등록된 자료가 없습니다.</p>}
           {documents.map(document => (
             <div className="document-entry" key={document.id}>
-              <h3>{document.title}</h3>
+              <div className="section-heading"><h3>{document.title}</h3>
+                <RemoveButton request={request} url={`${path}/documents/${encodeURIComponent(document.id)}`} label="자료 삭제" title={document.title}
+                  description="이 자료의 모든 버전이 함께 숨겨집니다." onError={setError} onRemoved={() => {
+                    setDocuments(current => current.filter(item => item.id !== document.id));
+                    setTarget(current => current === document.id ? '' : current);
+                    setSelectedId(current => document.versions.some(version => version.id === current) ? '' : current);
+                    setRemoved(true);
+                    void refresh();
+                  }} />
+              </div>
               {document.versions.map(version => (
                 <div className="version-row" key={version.id}>
                   <button className="link-button" type="button" onClick={() => showOriginal(version)} aria-pressed={selectedId === version.id}>

@@ -6,6 +6,7 @@ import { DraftsPanel } from './drafts-panel';
 import { ExternalPermission } from './external-permission';
 import { FactsPanel } from './facts-panel';
 import { SearchPanel } from './search';
+import { RemoveButton } from './trash';
 
 const preparation = [
   { key: 'documents', label: '교재 자료' },
@@ -24,6 +25,7 @@ export function Campaigns({ request }: { request: RequestApi }) {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
+  const [removed, setRemoved] = useState(false);
   useEffect(() => {
     void request<Campaign[]>('/api/campaigns').then(setCampaigns).catch(error => setError(errorMessage(error))).finally(() => setLoading(false));
   }, [request]);
@@ -40,13 +42,19 @@ export function Campaigns({ request }: { request: RequestApi }) {
           value={query} onChange={event => setQuery(event.target.value)} />}
       </div>
       {error && <p role="alert">{error}</p>}
+      {removed && <p role="status">캠페인을 휴지통으로 이동했습니다. <a href="/settings#trash-title">휴지통 열기</a></p>}
       {loading && <p role="status">캠페인을 불러오는 중입니다.</p>}
       {!loading && !error && !found.length && <p className="subtle">{term ? '검색어와 맞는 캠페인이 없습니다.' : '등록된 캠페인이 없습니다.'}</p>}
       <ul className="plain-list">
-        {found.map(item => <li key={item.id} className="work-list-row">
+        {found.map(item => <li key={item.id} className="work-list-row removable-row">
           <a href={campaignLink(item.id)}><strong>{item.title}</strong>
             <small>{item.book_title} · {item.edition}{item.deadline && ` · 자료 마감 ${item.deadline}`}</small>
           </a>
+          <RemoveButton request={request} url={campaignApi(item.id)} label="캠페인 삭제" title={item.title}
+            description="이 캠페인의 자료, 문구, 광고 성과가 함께 숨겨집니다." onError={setError} onRemoved={() => {
+              setCampaigns(current => current.filter(campaign => campaign.id !== item.id));
+              setRemoved(true);
+            }} />
         </li>)}
       </ul>
     </section>
