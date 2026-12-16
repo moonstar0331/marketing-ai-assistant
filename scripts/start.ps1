@@ -1,6 +1,7 @@
 param(
     [switch]$Build,
     [switch]$Offline,
+    [switch]$OpenAI,
     [switch]$NoBrowser
 )
 
@@ -17,6 +18,7 @@ try {
     if ($engine -notmatch '^(\d+)\.' -or [int]$Matches[1] -lt 28) { throw 'Docker Engine 28 or newer is required for loopback-only port publishing.' }
     $compose = @()
     if ($Offline -or (Test-Path -LiteralPath 'release.json')) {
+        if ($OpenAI) { throw 'The offline distribution does not include the GPT configuration.' }
         if ($Build) { throw 'Build is only available in the source checkout.' }
         $release = Get-Content -Raw -LiteralPath 'release.json' | ConvertFrom-Json
         $env:APP_IMAGE = $release.images.app.tag
@@ -34,6 +36,8 @@ try {
         if ($models.APP_GENERATION_MODEL -ne $release.modelTags[0] -or $models.APP_EMBEDDING_MODEL -ne $release.modelTags[1]) {
             throw 'The .env model tags must match the generation and embedding models listed in release.json.'
         }
+    } elseif ($OpenAI) {
+        $compose = @('-f', 'docker-compose.yml', '-f', 'docker/compose.gpt.yml')
     }
 
     if ($Build) {

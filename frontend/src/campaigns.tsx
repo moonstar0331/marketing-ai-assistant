@@ -3,6 +3,7 @@ import { campaignApi, campaignLink, errorMessage, jsonRequest, type Campaign, ty
 import { AdsPanel } from './ads-panel';
 import { DocumentsPanel } from './documents';
 import { DraftsPanel } from './drafts-panel';
+import { ExternalPermission } from './external-permission';
 import { FactsPanel } from './facts-panel';
 import { SearchPanel } from './search';
 
@@ -157,6 +158,7 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
           <label>메모<textarea name="notes" rows={3} maxLength={5000} defaultValue={campaign.notes} /></label>
           <button>정보 저장</button>
         </form>
+        {campaign.notes && <ExternalPermission key={campaign.notes} campaignId={id} request={request} kind="memo" label="저장한 메모" />}
       </section>
       {message && <p role="status">{message}</p>}
       {error && <p role="alert">{error}</p>}

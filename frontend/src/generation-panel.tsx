@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useState, type FormEvent } from 'react';
 import { campaignApi, errorMessage, jsonRequest, type RequestApi } from './api';
-import { evidenceLink, type ContentIndex, type DraftDetail, type GenerationOptions, type GenerationRun } from './editorial-types';
+import { evidenceLink, type ContentIndex, type DraftDetail, type GenerationOptions, type GenerationProvider, type GenerationRun } from './editorial-types';
 import { sourceLabel } from './source-viewer';
 
 const statuses = { preview: '입력 확인', queued: '대기 중', running: '모델 처리 중', succeeded: '생성 완료', failed: '실패', cancelled: '취소됨' };
@@ -15,6 +15,8 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [question, setQuestion] = useState('');
+  const [provider, setProvider] = useState<GenerationProvider>(content.is_demo ? 'demo' : 'local');
+  const [consent, setConsent] = useState('');
   const path = `${campaignApi(campaignId)}/generation`;
   const draftId = draft?.id ?? null;
   const run = runs.find(item => item.id === chosen) ?? runs[0];
@@ -47,6 +49,7 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     setError('');
+    setConsent('');
     setBusy(true);
     try {
       if (beforePreview) await beforePreview();
@@ -54,6 +57,7 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
         purpose: draft ? 'draft' : 'question', provider: data.get('provider'), draft_id: draftId,
         question: data.get('question') ?? '', candidate_ids: data.getAll('facts'),
         source_ids: data.getAll('sources').map(Number), related_revision_id: Number(data.get('related')) || null,
+        include_memo: data.has('external_memo'),
       })));
     } catch (error) { setError(errorMessage(error)); }
     finally { setBusy(false); }
@@ -63,7 +67,13 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
     if (!run) return;
     setError('');
     setBusy(true);
-    try { remember(await request<GenerationRun>(`${path}/${run.id}/${action}`, { method: 'POST' })); }
+    try {
+      const init = action === 'start' && run.provider === 'openai'
+        ? jsonRequest('POST', { external_confirmation: consent === run.id ? run.external_payload_digest : null })
+        : { method: 'POST' };
+      remember(await request<GenerationRun>(`${path}/${run.id}/${action}`, init));
+      setConsent('');
+    }
     catch (error) { setError(errorMessage(error)); }
     finally { setBusy(false); }
   }
@@ -79,55 +89,87 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
     finally { setBusy(false); }
   }
 
-  const facts = options?.facts.filter(fact => fact.confirmed) ?? [];
+  const external = provider === 'openai';
+  const approved = new Set(options?.external_source_ids);
+  const facts = options?.facts.filter(fact => fact.confirmed && (!external || approved.has(fact.confirmed.source.revision_id))) ?? [];
+  const sources = options?.sources.filter(item => !external || approved.has(item.revision_id)) ?? [];
+  const related = content.drafts.filter(item => item.id !== draftId && (!external || item.external_allowed));
+  const externalPreview = run?.provider === 'openai' && run.status === 'preview';
   return <section className="spaced-section" aria-labelledby={draft ? 'generation-title' : 'follow-up-title'}>
     <h2 id={draft ? 'generation-title' : 'follow-up-title'}>{draft ? 'AI 초안 제안' : '자료로 후속 질문'}</h2>
     <form className="form-stack" onSubmit={preview}>
-      <label>실행 방식<select name="provider" defaultValue={content.is_demo ? 'demo' : 'local'}>
+      <label>실행 방식<select name="provider" value={provider} onChange={event => {
+        setProvider(event.target.value as GenerationProvider);
+        setConsent('');
+      }}>
         {content.is_demo && <option value="demo">가상 교재 데모</option>}<option value="local">PC 로컬 모델</option>
+        {options?.external.available && <option value="openai">외부 GPT</option>}
       </select></label>
+      {external && <p className="subtle">전송을 허용한 자료만 아래에 표시합니다. 미리보기에서 질문과 발췌, 참고 문구를 확인한 뒤 전송할 수 있습니다.</p>}
       <label>{draft ? '작성 방향' : '질문'}<textarea required={!draft} name="question" rows={2} maxLength={500}
         value={question} onChange={event => setQuestion(event.target.value)} /></label>
-      <label>참고 산출물<select name="related" defaultValue={from}>
+      <Fragment key={provider}>
+      <label>참고 산출물<select name="related" defaultValue={external ? '' : from}>
         <option value="">선택 안 함</option>
-        {content.drafts.filter(item => item.id !== draftId).map(item => <option key={item.id} value={item.current_revision_id}>
+        {related.map(item => <option key={item.id} value={item.current_revision_id}>
           {content.templates[item.channel].name} · {item.fields.title || item.fields.copy || item.fields.body || '작성 중'}
         </option>)}
       </select></label>
       <fieldset className="selection-list"><legend>사용할 확인 사실</legend>
         {facts.length ? facts.map(item => <label className="check" key={item.confirmed!.id}>
-          <input type="checkbox" name="facts" value={item.confirmed!.id} defaultChecked />{item.label} · {item.confirmed!.value}{item.confirmed!.unit}
+          <input type="checkbox" name="facts" value={item.confirmed!.id} defaultChecked={!external} />{item.label} · {item.confirmed!.value}{item.confirmed!.unit}
         </label>) : <p className="subtle">사실표에서 확인한 항목이 여기에 표시됩니다.</p>}
       </fieldset>
       <details><summary>추가 원문 발췌 선택</summary><fieldset className="selection-list">
-        {options?.sources.map(item => <label key={item.revision_id} className="check">
+        {sources.map(item => <label key={item.revision_id} className="check">
           <input type="checkbox" name="sources" value={item.revision_id} />{item.filename} · {sourceLabel(item.locator)} · {item.text.slice(0, 110)}
         </label>)}
-        {options?.sources.length === 0 && <p>교재 자료에서 검색 승인한 원문이 표시됩니다.</p>}
+        {sources.length === 0 && <p>{external ? '교재 자료에서 사용할 발췌를 열고 GPT 전송 권한을 확인하세요.' : '교재 자료에서 검색 승인한 원문이 표시됩니다.'}</p>}
       </fieldset></details>
+      {external && options?.external_memo_allowed && <label className="check">
+        <input type="checkbox" name="external_memo" /> 전송을 허용한 캠페인 메모 포함
+      </label>}
+      </Fragment>
       <button disabled={busy || pending || !options}>모델 입력 미리보기</button>
     </form>
     {error && <p className="error-text" role="alert">{error}</p>}
-    {runs.length > 1 && <label className="spaced">요청 기록<select value={run?.id ?? ''} onChange={event => setChosen(event.target.value)}>
+    {runs.length > 1 && <label className="spaced">요청 기록<select value={run?.id ?? ''} onChange={event => {
+      setChosen(event.target.value);
+      setConsent('');
+    }}>
       {runs.map(item => <option key={item.id} value={item.id}>{statuses[item.status]} · {item.model} · {item.applied_revision_id ? '적용됨' : item.context.question || '초안'}</option>)}
     </select></label>}
     {run && <div className="generation-result">
       <h3>{statuses[run.status]}</h3>
       <p className="subtle">{run.model}{run.elapsed_ms !== null ? ` · ${(run.elapsed_ms / 1000).toFixed(1)}초` : ''}
         {run.usage && ` · 입력 ${run.usage.input_tokens ?? '–'} / 출력 ${run.usage.output_tokens ?? '–'} 토큰`}</p>
-      <details open={run.status === 'preview' ? true : undefined}><summary>선택된 모델 입력</summary>
+      {externalPreview ? <div className="external-preview">
+        <h4>OpenAI로 전송할 입력</h4>
+        {run.external_messages?.filter(message => message.role === 'user').map(message =>
+          <p className="preserve" key={message.role}>{message.content}</p>)}
+        <details><summary>함께 보내는 시스템 지시</summary>
+          {run.external_messages?.filter(message => message.role === 'system').map(message =>
+            <p className="preserve" key={message.role}>{message.content}</p>)}
+        </details>
+        <label className="check">
+          <input type="checkbox" checked={consent === run.id} onChange={event => setConsent(event.target.checked ? run.id : '')} />
+          위 내용을 확인했고 이 요청을 OpenAI로 전송하는 데 동의합니다.
+        </label>
+      </div> : <details open={run.status === 'preview' ? true : undefined}><summary>선택된 모델 입력</summary>
         {run.context.question && <p>{run.context.question}</p>}
         {run.context.facts.map(item => <p key={item.id}>{item.label} · {item.value}{item.unit}</p>)}
         {run.context.sources.map(item => <div key={item.revision_id}>
           <a href={evidenceLink(item)}>{item.filename} · {sourceLabel(item.locator)}</a><p className="preserve">{item.text}</p>
         </div>)}
         {run.context.related && <p className="preserve">참고 {run.context.related.channel} · {run.context.related.text}</p>}
-      </details>
+      </details>}
       {run.error && <p className="error-text" role="alert">{run.error}
         {run.error.includes('Ollama') && <> <a href="/settings#model-title">AI 연결 설정</a></>}
+        {run.provider === 'openai' && <> <a href="/settings#gpt-title">외부 GPT 설정</a></>}
       </p>}
       <div className="actions">
-        {run.status === 'preview' && <button disabled={busy} onClick={() => void transition('start')}>이 입력으로 실행</button>}
+        {run.status === 'preview' && <button disabled={busy || (externalPreview && consent !== run.id)}
+          onClick={() => void transition('start')}>{externalPreview ? '동의하고 GPT에 전송' : '이 입력으로 실행'}</button>}
         {['preview', 'queued', 'running'].includes(run.status) && <button disabled={busy} onClick={() => void transition('cancel')}>요청 취소</button>}
       </div>
       {run.result?.answer && <p className="preserve">{run.result.answer}</p>}

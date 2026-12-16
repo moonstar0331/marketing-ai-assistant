@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import { draftStates, evidenceLink, type ContentIndex, type DraftDetail, type DraftState, type GenerationOptions, type Revision } from './editorial-types';
 import { AdContextCard } from './ad-context';
+import { ExternalPermission } from './external-permission';
 import { GenerationPanel } from './generation-panel';
 import { sourceLabel } from './source-viewer';
 import { ViewSwitch } from './view-switch';
@@ -321,6 +322,8 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
         <button disabled={busy || !approved} onClick={() => void exportFile('txt')}>텍스트 다운로드</button>
         <button disabled={busy || !approved} onClick={() => void exportFile('md')}>Markdown 다운로드</button>
       </div>
+      <ExternalPermission key={detail.current_revision_id} campaignId={campaignId} request={request}
+        kind="draft" revisionId={detail.current_revision_id} label="저장한 문구" />
       <details className="spaced"><summary>검토 일정·메모</summary>
         <form className="form-stack" key={`${detail.id}-${detail.review_note}-${detail.state}-${detail.review_on}`} onSubmit={changeReview}>
           <label>상태<select name="state" defaultValue={detail.state === 'exported' ? 'reviewed' : detail.state}>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { campaignApi, errorMessage, jsonRequest, type RequestApi, type Version } from './api';
+import { ExternalPermission } from './external-permission';
 
 export type Locator = {
   kind: string; page?: number; box?: [number, number, number, number];
@@ -149,6 +150,8 @@ export function SourceViewer({ campaignId, version, request }: { campaignId: str
               setSelection(history.find(item => item.id === Number(event.target.value)));
             }}>{history.map(item => <option key={item.id} value={item.id}>{item.revision}차{item.id === current?.id ? ' · 현재' : ''}</option>)}</select></label>}
             {current?.id === selection.id && !editing && <button type="button" onClick={() => setEditing(true)}>내용 보정</button>}
+            {!editing && <ExternalPermission key={selection.id} campaignId={campaignId} request={request}
+              kind="source" revisionId={selection.id} label="선택한 발췌" />}
             {editing && <form className="form-stack" onSubmit={save}>
               <label htmlFor="correction-text">보정 텍스트</label>
               <textarea id="correction-text" key={selection.id} name="text" defaultValue={selection.text} rows={4} required maxLength={5000} />

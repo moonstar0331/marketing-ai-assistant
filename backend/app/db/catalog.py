@@ -50,8 +50,9 @@ class Catalog:
     def update(self, campaign_id: str, title: str, notes: str, deadline: str | None) -> dict:
         with transaction(self.database) as db:
             changed = db.execute(
-                "UPDATE campaigns SET title = ?, notes = ?, deadline = ? WHERE id = ?",
-                (title, notes, deadline, campaign_id),
+                """UPDATE campaigns SET title = ?, external_memo_sha = CASE WHEN notes = ? THEN external_memo_sha END,
+                   notes = ?, deadline = ? WHERE id = ?""",
+                (title, notes, notes, deadline, campaign_id),
             ).rowcount
             if not changed:
                 raise KeyError(campaign_id)

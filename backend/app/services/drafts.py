@@ -42,13 +42,23 @@ class Drafts:
             raise KeyError(revision_id)
         return _loads_revision(row)
 
-    def append(self, db: Connection, draft, fields, rules, citations, reason, reused_from=None) -> int:
+    def append(self, db: Connection, draft, fields, rules, citations, reason, reused_from=None, *,
+               previous_revision=None, generation_context=None) -> int:
+        context = generation_context or {}
+        related = context.get("related")
+        memo = context.get("external_memo")
+        inputs = {
+            "previous": previous_revision or draft["current_revision_id"],
+            "sources": list(dict.fromkeys([*citations, *(source["revision_id"] for source in context.get("sources", []))])),
+            "references": [value for value in (reused_from, related["id"] if related else None) if value is not None],
+            "memo": memo["sha"] if memo else None,
+        }
         earlier = db.execute("SELECT coalesce(max(version), 0) FROM draft_revisions WHERE draft_id = ?", (draft["id"],)).fetchone()[0]
         revision_id = db.execute(
-            """INSERT INTO draft_revisions (draft_id, version, template_version, fields, rules, citations, reused_from, reason, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+            """INSERT INTO draft_revisions (draft_id, version, template_version, fields, rules, citations, reused_from, reason, created_at, external_inputs)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
             (draft["id"], earlier + 1, TEMPLATE_VERSION, json.dumps(fields, ensure_ascii=False), json.dumps(rules, ensure_ascii=False),
-             json.dumps(list(dict.fromkeys(citations))), reused_from, reason, now()),
+             json.dumps(list(dict.fromkeys(citations))), reused_from, reason, now(), json.dumps(inputs)),
         ).fetchone()[0]
         db.execute("UPDATE drafts SET current_revision_id = ?, state = 'writing', exported_at = NULL WHERE id = ?", (revision_id, draft["id"]))
         return revision_id
@@ -69,7 +79,7 @@ class Drafts:
     def list(self, campaign_id: str) -> list[dict]:
         with connection(self.database) as db:
             rows = db.execute(
-                """SELECT d.*, r.fields, r.created_at AS updated_at FROM drafts d JOIN draft_revisions r ON d.current_revision_id = r.id
+                """SELECT d.*, r.fields, r.external_allowed, r.created_at AS updated_at FROM drafts d JOIN draft_revisions r ON d.current_revision_id = r.id
                    WHERE d.campaign_id = ? ORDER BY r.id DESC""", (campaign_id,),
             ).fetchall()
         return [{**dict(item), "fields": json.loads(item["fields"])} for item in rows]
@@ -135,7 +145,7 @@ class Drafts:
             self.require_current(draft, expected)
             selected = self.revision(db, draft_id, revision_id)
             self.append(db, draft, selected["fields"], selected["rules"], selected["citations"],
-                        f"{selected['version']}차 편집본 복원", selected["reused_from"])
+                        f"{selected['version']}차 편집본 복원", selected["reused_from"], previous_revision=selected["id"])
         return self.detail(campaign_id, draft_id)
 
     def review(self, campaign_id, draft_id, expected, state, note, review_on):

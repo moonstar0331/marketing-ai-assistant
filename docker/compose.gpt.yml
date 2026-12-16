@@ -1,0 +1,11 @@
+services:
+  app:
+    environment:
+      APP_OPENAI_MODEL: ${APP_OPENAI_MODEL:?Set APP_OPENAI_MODEL in .env}
+      APP_OPENAI_KEY_FILE: /run/secrets/openai_api_key
+    secrets:
+      - openai_api_key
+
+secrets:
+  openai_api_key:
+    file: ${APP_OPENAI_KEY_FILE:?Set APP_OPENAI_KEY_FILE to the path of the key file}

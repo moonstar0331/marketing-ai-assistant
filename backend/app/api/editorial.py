@@ -70,12 +70,17 @@ class Export(Current):
 
 class Preview(BaseModel):
     purpose: Literal["draft", "question"]
-    provider: Literal["local", "demo"] = "local"
+    provider: Literal["local", "demo", "openai"] = "local"
     draft_id: str | None = Field(default=None, max_length=60)
     question: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
     candidate_ids: list[Short] = Field(default_factory=list, max_length=9)
     source_ids: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=10)
     related_revision_id: int | None = Field(default=None, gt=0)
+    include_memo: bool = False
+
+
+class Start(BaseModel):
+    external_confirmation: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 SAMPLE = [
@@ -225,11 +230,11 @@ def editorial_router(catalog: Catalog, documents: Documents, facts: Facts, draft
     @router.post(path + "/generation", status_code=201)
     def preview(campaign_id: str, data: Preview):
         return generation.preview(campaign_id, data.purpose, data.provider, data.draft_id, data.question, data.candidate_ids,
-                                  data.source_ids, data.related_revision_id)
+                                  data.source_ids, data.related_revision_id, data.include_memo)
 
     @router.post(path + "/generation/{request_id}/start")
-    def start(campaign_id: str, request_id: str):
-        return generation.transition(campaign_id, request_id, start=True)
+    def start(campaign_id: str, request_id: str, data: Start | None = None):
+        return generation.transition(campaign_id, request_id, start=True, external_confirmation=data.external_confirmation if data else None)
 
     @router.post(path + "/generation/{request_id}/cancel")
     def cancel(campaign_id: str, request_id: str):

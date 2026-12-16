@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from app.api.ads import ads_router
 from app.api.campaigns import build_router
 from app.api.editorial import editorial_router
+from app.api.external import external_router
 from app.api.recovery import recovery_router
 from app.api.sessions import COOKIE_NAME, SESSION_SECONDS, Sessions, csrf_token
 from app.config import Settings
@@ -20,10 +21,12 @@ from app.db.workspace import Workspace
 from app.ingestion.formats import MAX_REQUEST_BYTES
 from app.services.ads import MAX_AD_FILE_BYTES, Ads
 from app.services.drafts import Drafts
+from app.services.external_policy import ExternalPolicy
 from app.services.facts import Facts
 from app.services.generation import Generation
 from app.services.ingestion import Ingestion
 from app.services.ollama import Ollama
+from app.services.openai_api import OpenAI
 from app.services.search import Search
 
 
@@ -31,7 +34,7 @@ class BrowserTicket(BaseModel):
     ticket: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
 
 
-def create_app(settings: Settings, *, embedding_provider=None, extractor=None, generator=None) -> FastAPI:
+def create_app(settings: Settings, *, embedding_provider=None, extractor=None, generator=None, openai_transport=None) -> FastAPI:
     workspace = Workspace(settings.data_dir)
     recovery = Recovery(workspace)
     sessions = Sessions(workspace.database)
@@ -43,7 +46,8 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
     facts = Facts(workspace.database)
     drafts = Drafts(workspace.database, facts)
     ads = Ads(workspace, drafts)
-    generation = Generation(workspace.database, facts, drafts, settings.generation_model, generator or ollama.generate)
+    external = ExternalPolicy(workspace.database, OpenAI(settings, openai_transport))
+    generation = Generation(workspace.database, facts, drafts, settings.generation_model, generator or ollama.generate, external)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -144,6 +148,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
 
     app.include_router(build_router(catalog, documents, search, writable_session))
     app.include_router(editorial_router(catalog, documents, facts, drafts, generation, ads, writable_session))
+    app.include_router(external_router(external, writable_session))
     app.include_router(ads_router(catalog, ads, writable_session))
     app.include_router(recovery_router(recovery, writable_session))
     app.mount("/assets", StaticFiles(directory=settings.static_dir / "assets", check_dir=False), name="assets")

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { errorMessage, type RequestApi } from './api';
+import { ExternalSettings } from './external-settings';
 import { useTheme } from './theme';
 import { WorkspaceRecovery } from './workspace-recovery';
 
@@ -36,7 +37,9 @@ export function SettingsPage({ request, close }: { request: RequestApi; close: (
   useEffect(() => {
     const controller = new AbortController();
     void refresh(controller.signal);
-    if (window.location.hash === '#model-title') document.getElementById('model-title')?.scrollIntoView();
+    if (['#model-title', '#gpt-title'].includes(window.location.hash)) {
+      document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
+    }
     return () => controller.abort();
   }, [refresh]);
 
@@ -70,6 +73,7 @@ export function SettingsPage({ request, close }: { request: RequestApi; close: (
           <button onClick={close}>브라우저 연결 종료</button>
         </div>
       </section>
+      <ExternalSettings request={request} />
     </div>
   </>;
 }

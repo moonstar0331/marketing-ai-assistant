@@ -105,6 +105,10 @@ ollama list
 
 `ollama list`에 두 모델이 표시되면 **설정 → AI 연결 → 연결 상태 확인**을 누르고, 문구의 **AI 초안**에서 **PC 로컬 모델**을 선택합니다.
 
+### 외부 GPT 연결(선택)
+
+기본은 로컬 모델만 쓰며 외부 전송은 꺼져 있습니다. 조직의 외부 처리 승인과 테스트 키를 받은 경우에만 `.env`에 `APP_OPENAI_MODEL`(`gpt-`로 시작하는 모델명)과 `APP_OPENAI_KEY_FILE`(저장소 밖의 키 파일 경로)을 적고 `scripts/start.ps1 -OpenAI`로 실행합니다. **설정 → 외부 GPT**에서 승인 확인 후 켜고, 교재 자료의 발췌·문구·메모마다 전송 권한을 허용한 뒤 요청 미리보기에서 보낼 내용을 확인하고 동의해야 전송됩니다. [T28 설명](education-marketing-ai-assistant-ai-technology.md#t28-선택형-gpt-연결)
+
 ### macOS와 Linux의 Bash
 
 macOS는 Docker Desktop, Linux는 Docker Engine과 Compose 플러그인을 준비합니다. `docker version`에서 서버가 표시되고 Engine 버전이 28 이상인지 확인합니다. 아래 명령은 두 운영체제에서 공통으로 사용합니다. [macOS Docker 설치](https://docs.docker.com/desktop/setup/install/mac-install/) · [Linux Compose 플러그인 설치](https://docs.docker.com/compose/install/linux/)
@@ -266,3 +270,4 @@ docker compose cp app:/tmp/pdf-alignment.png tmp/pdf-alignment.png
 - [T06~T12 검증 기록](fixtures/validation-t06-t12.md)
 - [T13~T20 검증 기록](fixtures/validation-t13-t20.md)
 - [T21~T23 검증 기록](fixtures/validation-t21-t23.md)
+- [T28 검증 기록](fixtures/validation-t28.md)

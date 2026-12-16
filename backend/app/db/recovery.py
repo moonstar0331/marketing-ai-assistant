@@ -61,6 +61,8 @@ def _clear_browser_access(path: Path):
         db.execute("PRAGMA secure_delete = ON")
         db.execute("DELETE FROM browser_tickets")
         db.execute("DELETE FROM browser_sessions")
+        if _version(db) >= 6:
+            db.execute("UPDATE external_settings SET enabled = 0")
 
 
 def _check_database(path: Path, version: int) -> set[str]:

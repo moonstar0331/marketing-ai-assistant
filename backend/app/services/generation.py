@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 import time
 from pathlib import Path
 from sqlite3 import Connection
@@ -12,7 +13,9 @@ from app.db.database import connection, transaction
 from app.db.documents import Conflict
 from app.services.channels import CHANNELS, TEMPLATE_VERSION, allowed_numbers, numeric_claims
 from app.services.drafts import Drafts
+from app.services.external_policy import ExternalPolicy, text_digest
 from app.services.facts import Facts, active_evidence
+from app.services.openai_api import OpenAIRequestError
 
 PROMPT_VERSION = 1
 SYSTEM = (
@@ -30,10 +33,12 @@ def _decoded(row) -> dict:
     for key in ("context", "result", "usage"):
         if value[key] is not None:
             value[key] = json.loads(value[key])
+    if value["provider"] == "openai" and value["status"] == "preview":
+        value["external_messages"] = Generation.messages(value["context"])
     return value
 
 
-def _schema(context: dict, purpose: str) -> dict:
+def _schema(context: dict, purpose: str, *, size_constraints: bool = True) -> dict:
     fields = context.get("fields", {})
     string = {"type": "string"}
     properties = {
@@ -45,8 +50,12 @@ def _schema(context: dict, purpose: str) -> dict:
         properties["answer"] = string
     else:
         limits = context["limits"]
-        field_schema = {key: {**string, "maxLength": limits[key]} if key in limits else string for key in fields}
+        field_schema = {key: {**string, "maxLength": limits[key]} if size_constraints and key in limits else string for key in fields}
         properties["fields"] = {"type": "object", "properties": field_schema, "required": list(fields), "additionalProperties": False}
+    if not size_constraints:
+        for key in ("citations", "questions"):
+            properties[key].pop("minItems", None)
+            properties[key].pop("maxItems", None)
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
 
 
@@ -103,12 +112,13 @@ def _demo(context: dict, purpose: str) -> dict:
 
 
 class Generation:
-    def __init__(self, database: Path, facts: Facts, drafts: Drafts, model: str, generate):
+    def __init__(self, database: Path, facts: Facts, drafts: Drafts, model: str, generate, external: ExternalPolicy):
         self.database = database
         self.facts = facts
         self.drafts = drafts
         self.model = model
         self.generate = generate
+        self.external = external
 
     @staticmethod
     def row(db: Connection, campaign_id: str, request_id: str) -> dict:
@@ -136,15 +146,27 @@ class Generation:
 
     def options(self, campaign_id):
         with connection(self.database) as db:
-            return {"facts": self.facts.table(campaign_id, db), "sources": active_evidence(db, campaign_id)}
+            facts = self.facts.table(campaign_id, db)
+            sources = active_evidence(db, campaign_id)
+            allowed = {row[0] for row in db.execute(
+                """SELECT r.id FROM source_revisions r JOIN source_blocks b ON b.id = r.block_id
+                   JOIN document_versions v ON v.id = b.version_id JOIN documents d ON d.id = v.document_id
+                   WHERE r.external_allowed = 1 AND d.campaign_id = ?""", (campaign_id,),
+            )}
+            memo = self.external.memo(db, campaign_id)
+            return {"facts": facts, "sources": sources, "external": self.external.settings(db),
+                    "external_source_ids": [item["revision_id"] for item in sources if item["revision_id"] in allowed],
+                    "external_memo_allowed": memo["allowed"]}
 
-    def preview(self, campaign_id, purpose, provider, draft_id, question, candidate_ids, source_ids, related_revision_id):
+    def preview(self, campaign_id, purpose, provider, draft_id, question, candidate_ids, source_ids, related_revision_id, include_memo=False):
         with transaction(self.database) as db:
             campaign = db.execute("SELECT is_demo FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
             if campaign is None:
                 raise KeyError(campaign_id)
             if provider == "demo" and not campaign["is_demo"]:
                 raise Conflict("가상 교재 캠페인에서 데모 응답을 사용할 수 있습니다.")
+            if include_memo and provider != "openai":
+                raise Conflict("GPT 요청에서 승인한 캠페인 메모를 선택해 주세요.")
             if purpose == "draft" and not draft_id:
                 raise Conflict("초안을 만들 산출물을 선택해 주세요.")
             if purpose == "question" and (not question.strip() or draft_id):
@@ -184,12 +206,22 @@ class Generation:
             if len(self._message(context).encode()) > 6900:
                 raise Conflict("미리보기의 자료 분량이 큽니다. 발췌나 참고 초안을 줄여 주세요.")
             request_id = str(uuid4())
+            digest = None
+            model = self.model if provider == "local" else "가상 교재 데모"
+            if provider == "openai":
+                if include_memo:
+                    context["external_memo"] = self.external.require_memo(db, campaign_id)
+                self._check_external(db, campaign_id, context)
+                if len(self._message(context).encode()) > 6900:
+                    raise Conflict("전송할 자료 분량이 큽니다. 발췌나 메모를 줄여 주세요.")
+                model = self.external.client.model
+                digest = self._payload_digest(request_id, self._external_payload(context, purpose))
             db.execute(
                 """INSERT INTO generation_requests (id, campaign_id, draft_id, base_revision_id, purpose, provider, model,
-                   prompt_version, template_version, context, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preview', ?)""",
-                (request_id, campaign_id, draft_id, draft["current_revision_id"] if draft else None, purpose, provider,
-                 self.model if provider == "local" else "가상 교재 데모", PROMPT_VERSION, TEMPLATE_VERSION if draft else None,
-                 json.dumps(context, ensure_ascii=False), now()),
+                   prompt_version, template_version, context, status, created_at, external_payload_digest)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preview', ?, ?)""",
+                (request_id, campaign_id, draft_id, draft["current_revision_id"] if draft else None, purpose, provider, model,
+                 PROMPT_VERSION, TEMPLATE_VERSION if draft else None, json.dumps(context, ensure_ascii=False), now(), digest),
             )
             return self.row(db, campaign_id, request_id)
 
@@ -199,12 +231,18 @@ class Generation:
         if any(item["revision_id"] not in sources for item in context["sources"]) or any(item["id"] not in facts for item in context["facts"]):
             raise Conflict("미리보기 이후 근거가 변경되었습니다. 현재 사실과 자료로 다시 요청해 주세요.")
 
-    def transition(self, campaign_id, request_id, start):
+    def transition(self, campaign_id, request_id, start, external_confirmation=None):
         with transaction(self.database) as db:
             run = self.row(db, campaign_id, request_id)
             if start and run["status"] == "preview":
                 self._check_model(run)
                 self._check_context(db, campaign_id, run["context"])
+                if run["provider"] == "openai":
+                    if not external_confirmation or external_confirmation != run["external_payload_digest"]:
+                        raise Conflict("미리 본 입력의 GPT 전송을 이번 요청에서 확인해 주세요.")
+                    self._check_external(db, campaign_id, run["context"])
+                    self._confirmed_payload(run)
+                    db.execute("UPDATE generation_requests SET external_consent_at = ? WHERE id = ?", (now(), request_id))
                 target = "queued"
             elif not start and run["status"] in PENDING:
                 target = "cancelled"
@@ -216,6 +254,41 @@ class Generation:
     def _check_model(self, run):
         if run["provider"] == "local" and run["model"] != self.model:
             raise Conflict("생성 모델이 변경되었습니다. 미리보기부터 다시 요청해 주세요.")
+        if run["provider"] == "openai" and run["model"] != self.external.client.model:
+            raise Conflict("GPT 모델이 변경되었습니다. 미리보기부터 다시 요청해 주세요.")
+
+    def _check_external(self, db, campaign_id, context):
+        self.external.require_enabled(db)
+        self.external.require_sources(db, [source["revision_id"] for source in context["sources"]])
+        if context["related"]:
+            self.external.require_draft(db, context["related"]["id"])
+        if memo := context.get("external_memo"):
+            self.external.require_memo(db, campaign_id, memo["sha"])
+
+    def _external_payload(self, context, purpose):
+        return self.external.client.payload(self.messages(context), _schema(context, purpose, size_constraints=False))
+
+    @staticmethod
+    def _payload_digest(request_id, payload):
+        return text_digest(json.dumps([request_id, payload], sort_keys=True, ensure_ascii=False))
+
+    def _confirmed_payload(self, run):
+        payload = self._external_payload(run["context"], run["purpose"])
+        if self._payload_digest(run["id"], payload) != run["external_payload_digest"]:
+            raise Conflict("GPT 전송 입력이 변경되었습니다. 미리보기를 다시 열어 주세요.")
+        return payload
+
+    async def _send_external(self, campaign_id, request_id):
+        with transaction(self.database) as db:
+            run = self.row(db, campaign_id, request_id)
+            if run["provider"] != "openai" or run["status"] != "running" or not run["external_consent_at"] or run["external_dispatched_at"]:
+                raise Conflict("GPT 전송 동의가 없거나 이미 처리한 요청입니다.")
+            self._check_model(run)
+            self._check_context(db, campaign_id, run["context"])
+            self._check_external(db, campaign_id, run["context"])
+            payload = self._confirmed_payload(run)
+            db.execute("UPDATE generation_requests SET external_dispatched_at = ? WHERE id = ?", (now(), request_id))
+        return await self.external.client.generate(payload)
 
     @staticmethod
     def _message(context):
@@ -231,6 +304,8 @@ class Generation:
         lines.extend(f"- 발췌 {item['revision_id']}: {item['text']}" for item in context["sources"])
         if context["related"]:
             lines.append(f"문체 참고 초안: {context['related']['text']}")
+        if memo := context.get("external_memo"):
+            lines.append(f"업무 참고 메모: {memo['text']}")
         return "\n".join(lines)
 
     @staticmethod
@@ -240,6 +315,8 @@ class Generation:
     def recover(self):
         with transaction(self.database) as db:
             db.execute("UPDATE generation_requests SET status = 'failed', error = '실행이 중단되었습니다. 다시 요청해 주세요.' WHERE status = 'running'")
+            db.execute("""UPDATE generation_requests SET status = 'failed', error = '앱을 다시 열었습니다. GPT 전송을 새로 확인해 주세요.'
+                          WHERE provider = 'openai' AND status = 'queued'""")
 
     async def run(self):
         while True:
@@ -265,7 +342,9 @@ class Generation:
             if run["provider"] == "demo":
                 output, usage = _demo(context, purpose), {"input_tokens": 0, "output_tokens": 0}
             else:
-                task = asyncio.create_task(self.generate(self.messages(context), _schema(context, purpose)))
+                request = (self._send_external(run["campaign_id"], run["id"]) if run["provider"] == "openai"
+                           else self.generate(self.messages(context), _schema(context, purpose)))
+                task = asyncio.create_task(request)
                 try:
                     while not task.done():
                         await asyncio.wait({task}, timeout=0.4)
@@ -277,8 +356,10 @@ class Generation:
                         task.cancel()
                         await asyncio.gather(task, return_exceptions=True)
             result = _validate(output, context, purpose)
-        except Conflict as failure:
+        except (Conflict, OpenAIRequestError) as failure:
             status, error = "failed", str(failure)
+        except sqlite3.Error:
+            status, error = "failed", "작업 데이터가 사용 중이라 요청을 시작하지 못했습니다. 잠시 후 다시 요청해 주세요."
         except (httpx.HTTPError, OSError, TimeoutError):
             status, error = "failed", "로컬 모델에 연결하지 못했습니다. Ollama 상태를 확인해 주세요."
         except (ValueError, TypeError, KeyError):
@@ -304,6 +385,7 @@ class Generation:
             current = self.drafts.revision(db, draft["id"], expected)
             result = run["result"]
             fields = {**current["fields"], **result["fields"]}
-            revision_id = self.drafts.append(db, draft, fields, current["rules"], result["citations"], "AI 초안 제안 적용", current["reused_from"])
+            revision_id = self.drafts.append(db, draft, fields, current["rules"], result["citations"], "AI 초안 제안 적용",
+                                            current["reused_from"], generation_context=run["context"])
             db.execute("UPDATE generation_requests SET applied_revision_id = ? WHERE id = ?", (revision_id, request_id))
         return self.drafts.detail(campaign_id, draft["id"])

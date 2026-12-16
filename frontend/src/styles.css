@@ -121,7 +121,8 @@ section > h2:first-child::before { content: ""; width: .3rem; height: 1.05rem; b
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
 .setting-details { margin-top: 1rem; }
 .setting-details summary { color: var(--ink-soft); }
-#model-title { scroll-margin-top: 6rem; }
+#model-title, #gpt-title { scroll-margin-top: 6rem; }
+.external-preview .preserve { color: var(--ink); background: var(--card-alt); border: 1px solid var(--line); border-radius: .45rem; padding: .7rem; }
 
 /* ---- controls ------------------------------------------------------------------------------------------------ */
 button, .button {
