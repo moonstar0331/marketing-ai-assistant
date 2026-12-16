@@ -82,6 +82,20 @@ Python 3.13 이상과 Node.js 22가 설치된 PC에서 가상 교재 데모를 �
 
 4. **개인 홈 → 가상 교재 데모 열기**를 누릅니다. Ollama 연결 오류가 표시되어도 데모를 사용할 수 있습니다. 종료는 첫 번째 창에서 `Ctrl+C`를 누릅니다.
 
+### Docker 없이 Windows에서 실제 AI 모델 연결
+
+위 절차로 앱을 직접 실행한 상태에서 Windows용 Ollama를 시작합니다. 앱은 `http://127.0.0.1:11434`에서 모델을 찾습니다. [Windows용 Ollama 안내](https://docs.ollama.com/windows)
+
+`models/`에 기본 생성용·임베딩용 GGUF가 준비돼 있으면 저장소 폴더의 PowerShell에서 모델을 등록합니다. [모델 파일과 비교 설정](#모델-파일과-비교-설정) · [Ollama Modelfile 안내](https://docs.ollama.com/modelfile)
+
+```powershell
+ollama create marketing-qwen3:0.6b-q8-0 -f .\models\Modelfile.smoke
+ollama create marketing-qwen3:embedding-0.6b-q8-0 -f .\models\Modelfile.embedding
+ollama list
+```
+
+`ollama list`에 두 모델이 표시되면 **개인 홈 → 상태 새로고침**을 누르고, 산출물의 실행 방식에서 **PC 로컬 모델**을 선택합니다.
+
 ### macOS와 Linux의 Bash
 
 macOS는 Docker Desktop, Linux는 Docker Engine과 Compose 플러그인을 준비합니다. `docker version`에서 서버가 표시되고 Engine 버전이 28 이상인지 확인합니다. 아래 명령은 두 운영체제에서 공통으로 사용합니다. [macOS Docker 설치](https://docs.docker.com/desktop/setup/install/mac-install/) · [Linux Compose 플러그인 설치](https://docs.docker.com/compose/install/linux/)
@@ -226,6 +240,7 @@ docker compose cp app:/tmp/pdf-alignment.png tmp/pdf-alignment.png
 | Docker 서버에 연결할 수 없음 | Docker Desktop의 WSL 2 Linux 엔진과 현재 Windows 계정의 Docker 접근 권한을 확인합니다. 지금 데모를 확인하려면 [Docker 없이 실행](#docker-없이-windows에서-데모-실행)할 수 있습니다. |
 | `App image build failed` | 바로 위 `ERROR` 줄과 실패한 빌드 단계를 확인합니다. 빌드 출력만 다시 보려면 `docker compose --progress plain build app`을 실행합니다. |
 | `Container startup failed` | 바로 위 Docker 오류, 컨테이너 상태와 로그를 확인합니다. 상태는 `docker compose ps -a`, 로그는 `docker compose logs --tail 30 app ollama`로 다시 볼 수 있습니다. |
+| `marketing-ai-assistant-app-1 exited (1)` | `docker compose logs --tail 40 app`에서 웹앱이 시작 중 남긴 예외를 확인합니다. 저장소 폴더에서 바로 실행할 수 있습니다. |
 | `port is already allocated` 또는 `address already in use` | `.env`의 `APP_PORT`를 사용 가능한 번호로 바꾸고 실행 스크립트를 다시 실행합니다. |
 | 브라우저 연결 만료 | Docker에서는 `.\scripts\start.ps1`을, 직접 실행한 데모에서는 두 번째 PowerShell의 브라우저 연결 명령을 다시 실행합니다. |
 | 모델 등록 필요 | GGUF 파일 이름과 위치, `.env`의 모델 이름을 확인하고 모델 등록 스크립트를 실행합니다. |
