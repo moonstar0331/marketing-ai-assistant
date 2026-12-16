@@ -4,57 +4,83 @@ Windows 개인 PC에서 브라우저로 여는 로컬 웹앱입니다. 교육 �
 
 현재 교재·판본·캠페인 관리, 자료 일괄 등록, OCR 보정과 근거 검색, 사실표 검토, 로컬 AI 초안 작성과 채널별 검수·내보내기를 사용할 수 있습니다. 개인 홈에서 출시·마감·검토 일정과 다음 업무를 확인합니다. 앞으로 진행할 광고 성과 분석은 [작업계획](education-marketing-ai-assistant-work-plan.md)에, 마케팅 업무 관점의 설명은 [교재 마케팅 작업실 소개](marketing-ai-assistant-introduction.md)에 정리했습니다.
 
-## 제품의 전체 업무 흐름
+## 시작하기
 
-1. 교재와 판본을 구분해 캠페인을 만들고 PDF·DOCX·스캔 자료를 등록합니다.
-2. 앱이 교재명, 대상 학년, 교육과정, 문항 수를 추출합니다. 담당자가 원문을 보며 사실을 확인합니다.
-3. 확인한 사실로 보도자료 초안을 쓰고 배너·앱푸시 등 다음 채널 문구로 이어갑니다.
-4. 길이와 사실 근거를 검수해 내보내고 실제 게시 결과를 기록합니다.
-5. 광고 CSV·XLSX를 가져와 성과를 비교하고 개선할 소재를 선택합니다. 이 단계는 T21~T23에서 구현할 예정입니다.
+### Windows PowerShell에서 처음 실행
+
+Docker Desktop을 실행하고 PowerShell에서 `docker version`을 입력합니다. `Server`에 Docker Engine 28 이상이 표시되면 아래 명령을 복사해 실행합니다. 저장소를 다른 폴더에 받았다면 첫 줄의 경로를 바꿉니다.
+
+```powershell
+cd D:\marketing-ai-assistant
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+.\scripts\start.ps1 -Build
+```
+
+빌드가 끝나면 기본 브라우저가 열립니다. 기본 주소는 `http://127.0.0.1:8765`이며, 실행 스크립트가 브라우저 연결까지 처리합니다. 첫 실행에서는 이미지와 패키지를 내려받습니다. **개인 홈**이 보이면 아래 가상 교재를 바로 확인할 수 있습니다.
+
+| 할 일 | 저장소 폴더에서 실행할 명령 |
+| --- | --- |
+| 다시 열기 또는 브라우저 연결 갱신 | `.\scripts\start.ps1` |
+| 소스 변경을 반영해 다시 빌드 | `.\scripts\start.ps1 -Build` |
+| 컨테이너 상태 확인 | `docker compose ps` |
+| 앱 종료 | `.\scripts\stop.ps1` |
+
+종료 후에도 작업 데이터와 등록한 모델은 Docker 볼륨에 보관됩니다. `docker version`에서 `Access is denied`가 나오거나 `Server`를 읽지 못하면 [Docker 없이 Windows에서 데모 실행](#docker-없이-windows에서-데모-실행)으로 진행할 수 있습니다.
 
 ### 가상 교재로 따라 하기
 
 1. **개인 홈**에서 **가상 교재 데모 열기**를 누른 뒤 준비된 두 자료를 **검색 승인**합니다.
 2. **사실표**에서 `수록 문항 수`의 두 원문을 열고 가상의 편집부 자료에 따라 `120문항`을 선택합니다. 확인자와 선택 사유를 기록합니다.
-3. **산출물**에서 보도자료를 만든 뒤 **AI 초안 제안**의 입력 미리보기를 확인하고, **이 입력으로 실행**을 누릅니다. 데모는 설치된 생성 모델 없이 체험할 수 있습니다. Ollama 모델을 등록한 뒤에는 같은 화면에서 **PC 로컬 모델**을 선택할 수 있습니다.
+3. **산출물**에서 **보도자료**를 고르고 **새 산출물**을 누릅니다. **AI 초안 제안**의 실행 방식에서 **가상 교재 데모**를 선택하고 **모델 입력 미리보기**, **이 입력으로 실행** 순서로 누릅니다. 가상 교재 데모에는 AI 모델 설치가 필요하지 않습니다.
 4. 제안과 현재 편집본을 비교하고 적용합니다. 편집·검수 후 **검토 완료**를 저장하고 Word 파일을 다운로드합니다. 개인 홈의 다음 업무에서 15자 배너나 앱푸시를 이어서 작성할 수 있습니다.
 
-## 실행 구성
+### Windows에서 실제 AI 모델 연결
 
-```mermaid
-flowchart LR
-    Browser[Windows 기본 브라우저] --> App[app · React 화면과 Python FastAPI]
-    App --> Workspace[(작업 데이터 볼륨 · SQLite와 파일)]
-    App --> Ollama[ollama · PC의 로컬 모델]
-    Ollama --> Models[(모델 볼륨)]
-```
-
-`app`이 React 화면과 API를 `http://127.0.0.1:8765`에서 함께 제공합니다. `ollama`에는 Docker 내부에서만 접근합니다. 작업 데이터는 `marketing-ai-workspace`, 설치된 모델은 `marketing-ai-ollama` 볼륨에 남아 앱을 다시 실행해도 사용할 수 있습니다.
-
-```text
-backend/             Python API, SQLite 저장과 작업 상태, 문서 기술 검증
-frontend/            React · TypeScript · Vite 브라우저 화면
-docker/              React 빌드와 FastAPI 실행을 묶는 Dockerfile
-scripts/             Windows 실행·종료, 모델 등록, 검증 샘플 생성
-fixtures/            가상 교재·광고 샘플의 기대 결과
-models/              Ollama 모델 등록 설정
-docker-compose.yml   app · ollama 서비스와 데이터 볼륨
-```
-
-## 시작하기
-
-### Windows PowerShell
-
-Docker Desktop을 WSL 2 백엔드로 실행할 수 있는 Windows PC가 필요합니다. 사내 PC에서 Docker 실행 권한과 사용 조건을 확인하고 Docker Desktop이 실행 중인지 확인합니다. `docker version`의 서버 항목에서 Docker Engine 28 이상을 확인할 수 있습니다. 기본 검증 브라우저는 Edge입니다.
-
-저장소 루트에서 최초 소스 빌드와 실행을 진행합니다.
+Docker로 앱이 실행 중일 때 사용합니다. `models/`에 `Qwen3-0.6B-Q8_0.gguf`와 `Qwen3-Embedding-0.6B-Q8_0.gguf`를 넣고, 기본 `.env`의 모델 이름을 사용한다면 아래 두 줄을 실행합니다. 모델 파일의 배포처와 4B 비교 방법은 [모델 파일과 비교 설정](#모델-파일과-비교-설정)에 있습니다.
 
 ```powershell
-Copy-Item .env.example .env
-.\scripts\start.ps1 -Build
+.\scripts\import-models.ps1
+docker compose exec -T app python -m app.cli probe-model --context 4096
 ```
 
-이미지를 다시 빌드할 필요가 없으면 `.\scripts\start.ps1`을 실행합니다. 스크립트가 올바른 로컬 포트로 브라우저를 열고 짧은 수명의 연결 토큰을 교환합니다. 포트가 겹치면 `.env`의 `APP_PORT` 값을 바꿔 다시 실행합니다. 종료할 때는 `.\scripts\stop.ps1`을 사용합니다. 이 스크립트는 컨테이너를 중지하고 작업 데이터와 모델을 보존합니다.
+문항 수 `120`과 임베딩 벡터 길이가 출력되면 연결을 확인한 것입니다. 브라우저의 **개인 홈 → 상태 새로고침**을 누른 뒤 산출물의 실행 방식에서 **PC 로컬 모델**을 선택합니다.
+
+### Docker 없이 Windows에서 데모 실행
+
+Python 3.13 이상과 Node.js 22가 설치된 PC에서 가상 교재 데모를 실행할 수 있습니다. 데모 작업은 `tmp/local-demo-data/`에 저장됩니다.
+
+1. 첫 번째 PowerShell에서 실행 환경을 준비합니다. 처음 한 번, 또는 소스·의존성이 바뀌었을 때 실행합니다.
+
+   ```powershell
+   cd D:\marketing-ai-assistant
+   if (-not (Test-Path .\.venv\Scripts\python.exe)) { python -m venv .venv }
+   & .\.venv\Scripts\python.exe -m pip install -e .\backend
+   npm --prefix frontend ci
+   npm --prefix frontend run build
+   ```
+
+2. 같은 창에서 앱을 실행합니다. 다음에 데모를 열 때는 이 단계부터 진행합니다.
+
+   ```powershell
+   cd D:\marketing-ai-assistant
+   $env:APP_ORIGIN = 'http://127.0.0.1:8766'
+   $env:APP_DATA_DIR = "$PWD\tmp\local-demo-data"
+   $env:APP_STATIC_DIR = "$PWD\frontend\dist"
+   $env:APP_OLLAMA_URL = 'http://127.0.0.1:11434'
+   & .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8766 --no-proxy-headers
+   ```
+
+3. `Uvicorn running on http://127.0.0.1:8766`이 표시되면 첫 번째 창은 열어 둔 채 두 번째 PowerShell에서 브라우저를 엽니다.
+
+   ```powershell
+   cd D:\marketing-ai-assistant
+   $env:APP_DATA_DIR = "$PWD\tmp\local-demo-data"
+   $ticket = & .\.venv\Scripts\python.exe -m app.cli browser-ticket
+   if ($LASTEXITCODE -ne 0) { throw '브라우저 연결 준비 실패' }
+   Start-Process "http://127.0.0.1:8766/#ticket=$ticket"
+   ```
+
+4. **개인 홈 → 가상 교재 데모 열기**를 누릅니다. Ollama 연결 오류가 표시되어도 데모를 사용할 수 있습니다. 종료는 첫 번째 창에서 `Ctrl+C`를 누릅니다.
 
 ### macOS와 Linux의 Bash
 
@@ -79,9 +105,9 @@ open "$url"
 xdg-open "$url"
 ```
 
-둘 중 해당하는 명령만 실행합니다. 데스크톱 실행 명령이 없는 환경에서는 같은 PC의 브라우저에 주소를 직접 열 수 있습니다. 브라우저 연결이 만료되면 토큰 발급 명령을 다시 실행합니다. 재시작은 `docker compose up -d --wait`, 종료는 `docker compose stop`을 사용합니다. Windows Git Bash에서 컨테이너의 `/models`나 `/tmp`를 명령에 전달할 때는 `export MSYS_NO_PATHCONV=1`로 해당 경로를 유지합니다.
+둘 중 해당하는 명령만 실행합니다. 브라우저가 자동으로 열리지 않으면 `printf '%s\n' "$url"`로 연결 주소를 표시한 뒤 같은 PC의 브라우저에 붙여넣습니다. 브라우저 연결이 만료되면 토큰 발급부터 다시 진행합니다. 재시작은 `docker compose up -d --wait`, 종료는 `docker compose stop`을 사용합니다. Windows Git Bash에서 컨테이너의 `/models`나 `/tmp`를 명령에 전달할 때는 `export MSYS_NO_PATHCONV=1`로 해당 경로를 유지합니다.
 
-### 첫 테스트 PC의 모델 선택
+## 모델 파일과 비교 설정
 
 Intel UHD Graphics 630이 있는 PC에서는 Docker Desktop의 Windows GPU 경로를 전제로 하지 않고 **CPU와 Qwen3 0.6B**로 설치와 생성 연결부터 확인합니다. 한국어 초안과 인용 품질을 비교할 때는 같은 샘플로 Qwen3.5 4B를 별도로 실행합니다. 두 모델 모두 생성용이며, 검색 문장의 의미를 비교하는 임베딩은 별도 모델을 사용합니다.
 
@@ -93,10 +119,7 @@ Intel UHD Graphics 630이 있는 PC에서는 Docker Desktop의 Windows GPU 경�
 
 모델 파일은 프로젝트의 `models/` 폴더에 준비합니다. 기본 실행에서는 0.6B와 임베딩 파일을 사용합니다. 4B를 비교할 때는 파일을 준비하고 `.env`의 `APP_GENERATION_MODEL`을 표의 등록 이름으로 바꾼 뒤 컨테이너를 다시 실행합니다. 다운로드할 파일은 각 모델 배포처에서 확인할 수 있습니다. [Qwen3 0.6B GGUF](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF) · [Qwen3.5 4B GGUF](https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF) · [Qwen3 임베딩 GGUF](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF) · [Windows Docker GPU 지원](https://docs.docker.com/desktop/features/gpu/)
 
-```powershell
-.\scripts\import-models.ps1
-docker compose exec -T app python -m app.cli probe-model --context 4096
-```
+Windows에서는 [실제 AI 모델 연결](#windows에서-실제-ai-모델-연결)의 등록 명령을 사용합니다. 4B 모델로 바꿀 때는 `.env` 수정 후 `.\scripts\start.ps1`으로 설정을 반영하고 모델 등록·확인 명령을 다시 실행합니다.
 
 ```bash
 # macOS·Linux의 Bash에서 기본 모델 등록
@@ -110,6 +133,36 @@ docker compose up -d --wait
 ```
 
 모델 등록 후 브라우저의 **상태 새로고침** 버튼을 누르면 연결 상태가 바뀝니다. 검증 명령은 가상 교재 문항 수의 구조화 응답, 임베딩 벡터 길이, 모델 로딩·교체 시간을 출력합니다. Ollama의 클라우드 기능은 꺼져 있고, 모델 등록은 PC에 준비한 GGUF를 사용합니다.
+
+## 실행 구성
+
+```mermaid
+flowchart LR
+    Browser[Windows 기본 브라우저] --> App[app · React 화면과 Python FastAPI]
+    App --> Workspace[(작업 데이터 볼륨 · SQLite와 파일)]
+    App --> Ollama[ollama · PC의 로컬 모델]
+    Ollama --> Models[(모델 볼륨)]
+```
+
+`app`이 React 화면과 API를 `http://127.0.0.1:8765`에서 함께 제공합니다. `ollama`에는 Docker 내부에서만 접근합니다. 작업 데이터는 `marketing-ai-workspace`, 설치된 모델은 `marketing-ai-ollama` 볼륨에 남아 앱을 다시 실행해도 사용할 수 있습니다.
+
+```text
+backend/             Python API, SQLite 저장과 작업 상태, 문서 기술 검증
+frontend/            React · TypeScript · Vite 브라우저 화면
+docker/              React 빌드와 FastAPI 실행을 묶는 Dockerfile
+scripts/             Windows 실행·종료, 모델 등록, 검증 샘플 생성
+fixtures/            가상 교재·광고 샘플의 기대 결과
+models/              Ollama 모델 등록 설정
+docker-compose.yml   app · ollama 서비스와 데이터 볼륨
+```
+
+### 제품의 전체 업무 흐름
+
+1. 교재와 판본을 구분해 캠페인을 만들고 PDF·DOCX·스캔 자료를 등록합니다.
+2. 앱이 교재명, 대상 학년, 교육과정, 문항 수를 추출합니다. 담당자가 원문을 보며 사실을 확인합니다.
+3. 확인한 사실로 보도자료 초안을 쓰고 배너·앱푸시 등 다음 채널 문구로 이어갑니다.
+4. 길이와 사실 근거를 검수해 내보내고 실제 게시 결과를 기록합니다.
+5. 광고 CSV·XLSX를 가져와 성과를 비교하고 개선할 소재를 선택합니다. 이 단계는 T21~T23에서 구현할 예정입니다.
 
 ## 개발과 검증
 
@@ -170,9 +223,9 @@ docker compose cp app:/tmp/pdf-alignment.png tmp/pdf-alignment.png
 
 | 화면이나 터미널에 나타나는 상태 | 확인할 항목 |
 | --- | --- |
-| Docker 서버에 연결할 수 없음 | Docker Desktop의 Linux 컨테이너 엔진과 현재 Windows 계정의 Docker 접근 권한을 확인합니다. |
-| 주소를 이미 사용 중 | `.env`의 `APP_PORT`를 바꾸고 실행 스크립트를 다시 실행합니다. |
-| 브라우저 연결 만료 | Windows 실행 스크립트를 다시 실행해 새 로컬 세션으로 연결합니다. |
+| Docker 서버에 연결할 수 없음 | Docker Desktop의 WSL 2 Linux 엔진과 현재 Windows 계정의 Docker 접근 권한을 확인합니다. 지금 데모를 확인하려면 [Docker 없이 실행](#docker-없이-windows에서-데모-실행)할 수 있습니다. |
+| 기본 Docker 주소를 이미 사용 중 | `.env`의 `APP_PORT`를 바꾸고 실행 스크립트를 다시 실행합니다. |
+| 브라우저 연결 만료 | Docker에서는 `.\scripts\start.ps1`을, 직접 실행한 데모에서는 두 번째 PowerShell의 브라우저 연결 명령을 다시 실행합니다. |
 | 모델 등록 필요 | GGUF 파일 이름과 위치, `.env`의 모델 이름을 확인하고 모델 등록 스크립트를 실행합니다. |
 | Ollama에 연결할 수 없음 | `docker compose ps`와 `docker compose logs ollama`에서 로컬 엔진 상태를 확인합니다. |
 
