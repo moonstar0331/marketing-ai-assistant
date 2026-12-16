@@ -15,7 +15,7 @@ class Settings:
 
     def __post_init__(self) -> None:
         origin = urlsplit(self.origin)
-        if origin.hostname != "127.0.0.1" or origin.port is None:
+        if origin.hostname != "127.0.0.1" or not origin.port:
             raise ValueError("APP_ORIGIN must specify a 127.0.0.1 address and port")
         if self.origin != f"http://127.0.0.1:{origin.port}":
             raise ValueError("APP_ORIGIN must be http://127.0.0.1:<port>")

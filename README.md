@@ -6,7 +6,36 @@ Windows 개인 PC에서 브라우저로 여는 로컬 웹앱입니다. 교육 �
 
 ## 시작하기
 
-### Windows PowerShell에서 처음 실행
+### 내 PC에서 바로 실행
+
+Python 3.13 이상과 Node.js 22를 준비하고, Windows PowerShell에서 프로젝트 폴더로 이동해 실행합니다.
+
+```powershell
+cd D:\marketing-ai-assistant
+python backend/run.py
+```
+
+macOS·Linux의 Bash에서는 프로젝트 폴더에서 `python3 backend/run.py`를 실행합니다. 첫 실행에서 `.env`가 없으면 `.env.example`을 복사하고, Python 가상환경 준비와 웹 화면 빌드를 진행합니다. 준비가 끝나면 기본 브라우저가 열립니다. **개인 홈 → 가상 교재 데모 열기**에서 Docker나 Ollama 없이 확인할 수 있습니다.
+
+다시 실행할 때도 같은 명령을 쓰고, 종료는 실행 중인 터미널에서 `Ctrl+C`를 누릅니다. 화면 소스를 수정했다면 `python backend/run.py --build`로 다시 빌드합니다. 서버만 실행할 때는 `--no-browser`를 붙입니다.
+
+### 실행 설정은 `.env`에서 변경
+
+프로젝트 루트의 `.env`에서 아래 값을 바꾸고 앱을 다시 실행합니다. 직접 실행에서는 `.env` 설정이 같은 이름의 터미널 환경변수보다 우선합니다. 상대 경로는 프로젝트 폴더 기준입니다.
+
+| 설정 | 기본값 | 용도 |
+| --- | --- | --- |
+| `APP_LOCAL_PORT` | `8766` | 직접 실행하는 브라우저 주소의 포트 |
+| `APP_DATA_DIR` | `./tmp/local-demo-data` | 직접 실행할 때 SQLite와 자료를 저장하는 폴더 |
+| `APP_STATIC_DIR` | `./frontend/dist` | 웹 화면 빌드 결과를 저장하는 폴더 |
+| `APP_OLLAMA_URL` | `http://127.0.0.1:11434` | 직접 실행할 때 연결할 로컬 Ollama 주소 |
+| `APP_GENERATION_MODEL`, `APP_EMBEDDING_MODEL` | [기본 모델 이름](#모델-파일과-비교-설정) | 두 실행 방식의 생성·임베딩 모델 |
+| `APP_TESSERACT`, `APP_TESSDATA_DIR` | 시스템의 `tesseract`, 엔진 기본 데이터 경로 | 직접 실행에서 OCR 설치 위치를 지정할 때 사용 |
+| `APP_PORT` | `8765` | Docker로 실행하는 브라우저 주소의 포트 |
+
+직접 실행에서 만든 자료는 `APP_DATA_DIR`에, Docker에서 만든 자료는 Docker 작업 볼륨에 저장됩니다.
+
+### Docker로 실행하는 경우
 
 Docker Desktop을 실행하고 PowerShell에서 `docker version`을 입력합니다. `Server`에 Docker Engine 28 이상이 표시되면 아래 명령을 복사해 실행합니다. 저장소를 다른 폴더에 받았다면 첫 줄의 경로를 바꿉니다.
 
@@ -25,7 +54,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | 컨테이너 상태 확인 | `docker compose ps` |
 | 앱 종료 | `.\scripts\stop.ps1` |
 
-종료 후에도 작업 데이터와 등록한 모델은 Docker 볼륨에 보관됩니다. `docker version`에서 `Access is denied`가 나오거나 `Server`를 읽지 못하면 [Docker 없이 Windows에서 데모 실행](#docker-없이-windows에서-데모-실행)으로 진행할 수 있습니다.
+종료 후에도 작업 데이터와 등록한 모델은 Docker 볼륨에 보관됩니다. `docker version`에서 `Access is denied`가 나오거나 `Server`를 읽지 못하면 [직접 실행](#내-pc에서-바로-실행)으로 진행할 수 있습니다.
 
 ### 가상 교재로 따라 하기
 
@@ -45,46 +74,9 @@ docker compose exec -T app python -m app.cli probe-model --context 4096
 
 문항 수 `120`과 임베딩 벡터 길이가 출력되면 연결을 확인한 것입니다. 브라우저의 **개인 홈 → 상태 새로고침**을 누른 뒤 산출물의 실행 방식에서 **PC 로컬 모델**을 선택합니다.
 
-### Docker 없이 Windows에서 데모 실행
-
-Python 3.13 이상과 Node.js 22가 설치된 PC에서 가상 교재 데모를 실행할 수 있습니다. 데모 작업은 `tmp/local-demo-data/`에 저장됩니다.
-
-1. 첫 번째 PowerShell에서 실행 환경을 준비합니다. 처음 한 번, 또는 소스·의존성이 바뀌었을 때 실행합니다.
-
-   ```powershell
-   cd D:\marketing-ai-assistant
-   if (-not (Test-Path .\.venv\Scripts\python.exe)) { python -m venv .venv }
-   & .\.venv\Scripts\python.exe -m pip install -e .\backend
-   npm --prefix frontend ci
-   npm --prefix frontend run build
-   ```
-
-2. 같은 창에서 앱을 실행합니다. 다음에 데모를 열 때는 이 단계부터 진행합니다.
-
-   ```powershell
-   cd D:\marketing-ai-assistant
-   $env:APP_ORIGIN = 'http://127.0.0.1:8766'
-   $env:APP_DATA_DIR = "$PWD\tmp\local-demo-data"
-   $env:APP_STATIC_DIR = "$PWD\frontend\dist"
-   $env:APP_OLLAMA_URL = 'http://127.0.0.1:11434'
-   & .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8766 --no-proxy-headers
-   ```
-
-3. `Uvicorn running on http://127.0.0.1:8766`이 표시되면 첫 번째 창은 열어 둔 채 두 번째 PowerShell에서 브라우저를 엽니다.
-
-   ```powershell
-   cd D:\marketing-ai-assistant
-   $env:APP_DATA_DIR = "$PWD\tmp\local-demo-data"
-   $ticket = & .\.venv\Scripts\python.exe -m app.cli browser-ticket
-   if ($LASTEXITCODE -ne 0) { throw '브라우저 연결 준비 실패' }
-   Start-Process "http://127.0.0.1:8766/#ticket=$ticket"
-   ```
-
-4. **개인 홈 → 가상 교재 데모 열기**를 누릅니다. Ollama 연결 오류가 표시되어도 데모를 사용할 수 있습니다. 종료는 첫 번째 창에서 `Ctrl+C`를 누릅니다.
-
 ### Docker 없이 Windows에서 실제 AI 모델 연결
 
-위 절차로 앱을 직접 실행한 상태에서 Windows용 Ollama를 시작합니다. 앱은 `http://127.0.0.1:11434`에서 모델을 찾습니다. [Windows용 Ollama 안내](https://docs.ollama.com/windows)
+[앱을 직접 실행](#내-pc에서-바로-실행)하고 Windows용 Ollama를 시작합니다. 앱은 `.env`의 `APP_OLLAMA_URL`에서 모델을 찾습니다. [Windows용 Ollama 안내](https://docs.ollama.com/windows)
 
 `models/`에 기본 생성용·임베딩용 GGUF가 준비돼 있으면 저장소 폴더의 PowerShell에서 모델을 등록합니다. [모델 파일과 비교 설정](#모델-파일과-비교-설정) · [Ollama Modelfile 안내](https://docs.ollama.com/modelfile)
 
@@ -210,7 +202,7 @@ KOREAN_FONT='/path/to/installed-korean-font.ttf'
 docker compose config -q
 ```
 
-Vite 개발 서버를 사용할 때 브라우저 주소는 `http://127.0.0.1:5173`입니다. 이 주소에 맞게 백엔드의 `APP_ORIGIN`을 설정하면 Vite가 같은 출처의 `/api` 요청을 FastAPI에 전달합니다. Docker로 빌드한 화면을 확인할 때는 해당 운영체제의 브라우저 연결 명령을 사용합니다.
+브라우저 화면 변경을 직접 실행에 반영할 때는 `python backend/run.py --build`를 사용합니다. Docker에서 빌드한 화면을 확인할 때는 해당 운영체제의 브라우저 연결 명령을 사용합니다.
 
 가상 샘플은 `fixtures/generated/`에 생성합니다. 구판·신판과 편집부·영업부의 문항 수 차이, 한글·숫자 스캔, 회전·크롭 PDF 및 중복·수정 광고 파일을 포함합니다. [샘플 기대 결과](fixtures/expected.json)
 
@@ -237,12 +229,13 @@ docker compose cp app:/tmp/pdf-alignment.png tmp/pdf-alignment.png
 
 | 화면이나 터미널에 나타나는 상태 | 확인할 항목 |
 | --- | --- |
-| Docker 서버에 연결할 수 없음 | Docker Desktop의 WSL 2 Linux 엔진과 현재 Windows 계정의 Docker 접근 권한을 확인합니다. 지금 데모를 확인하려면 [Docker 없이 실행](#docker-없이-windows에서-데모-실행)할 수 있습니다. |
+| Docker 서버에 연결할 수 없음 | Docker Desktop의 WSL 2 Linux 엔진과 현재 Windows 계정의 Docker 접근 권한을 확인합니다. 데모는 [Docker 없이 실행](#내-pc에서-바로-실행)할 수 있습니다. |
 | `App image build failed` | 바로 위 `ERROR` 줄과 실패한 빌드 단계를 확인합니다. 빌드 출력만 다시 보려면 `docker compose --progress plain build app`을 실행합니다. |
 | `Container startup failed` | 바로 위 Docker 오류, 컨테이너 상태와 로그를 확인합니다. 상태는 `docker compose ps -a`, 로그는 `docker compose logs --tail 30 app ollama`로 다시 볼 수 있습니다. |
 | `marketing-ai-assistant-app-1 exited (1)` | `docker compose logs --tail 40 app`에서 웹앱이 시작 중 남긴 예외를 확인합니다. 저장소 폴더에서 바로 실행할 수 있습니다. |
 | `port is already allocated` 또는 `address already in use` | `.env`의 `APP_PORT`를 사용 가능한 번호로 바꾸고 실행 스크립트를 다시 실행합니다. |
-| 브라우저 연결 만료 | Docker에서는 `.\scripts\start.ps1`을, 직접 실행한 데모에서는 두 번째 PowerShell의 브라우저 연결 명령을 다시 실행합니다. |
+| 직접 실행 주소를 이미 사용 중 | 실행 중인 앱을 종료하거나 `.env`의 `APP_LOCAL_PORT`를 바꾼 뒤 다시 실행합니다. |
+| 브라우저 연결 만료 | 직접 실행은 `Ctrl+C`로 종료 후 `python backend/run.py`를 다시 실행합니다. Docker는 `.\scripts\start.ps1`을 다시 실행합니다. |
 | 모델 등록 필요 | GGUF 파일 이름과 위치, `.env`의 모델 이름을 확인하고 모델 등록 스크립트를 실행합니다. |
 | Ollama에 연결할 수 없음 | `docker compose ps`와 `docker compose logs ollama`에서 로컬 엔진 상태를 확인합니다. |
 
