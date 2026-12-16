@@ -32,6 +32,23 @@ def check_fts(db: sqlite3.Connection) -> None:
         raise RuntimeError("SQLite FTS5 trigram query failed")
 
 
+def migrate(db: sqlite3.Connection, target_version: int = SCHEMA_VERSION) -> None:
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version > target_version:
+        raise RuntimeError("The workspace database is newer than this application")
+    for target in range(version + 1, target_version + 1):
+        sql_path = Path(__file__).with_name("migrations") / f"{target:03}.sql"
+        statement = ""
+        for line in sql_path.read_text(encoding="utf-8").splitlines(keepends=True):
+            statement += line
+            if sqlite3.complete_statement(statement):
+                db.execute(statement)
+                statement = ""
+        if statement.strip():
+            raise RuntimeError(f"Incomplete migration {sql_path.name}")
+        db.execute(f"PRAGMA user_version = {target}")
+
+
 def initialize(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with connection(path) as db:
@@ -42,17 +59,4 @@ def initialize(path: Path) -> None:
         db.rollback()
         with db:
             db.execute("BEGIN IMMEDIATE")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > SCHEMA_VERSION:
-                raise RuntimeError("The workspace database is newer than this application")
-            for target in range(version + 1, SCHEMA_VERSION + 1):
-                sql_path = Path(__file__).with_name("migrations") / f"{target:03}.sql"
-                statement = ""
-                for line in sql_path.read_text(encoding="utf-8").splitlines(keepends=True):
-                    statement += line
-                    if sqlite3.complete_statement(statement):
-                        db.execute(statement)
-                        statement = ""
-                if statement.strip():
-                    raise RuntimeError(f"Incomplete migration {sql_path.name}")
-                db.execute(f"PRAGMA user_version = {target}")
+            migrate(db, SCHEMA_VERSION)

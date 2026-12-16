@@ -233,6 +233,10 @@ class Generation:
             lines.append(f"문체 참고 초안: {context['related']['text']}")
         return "\n".join(lines)
 
+    @staticmethod
+    def messages(context):
+        return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": Generation._message(context)}]
+
     def recover(self):
         with transaction(self.database) as db:
             db.execute("UPDATE generation_requests SET status = 'failed', error = '실행이 중단되었습니다. 다시 요청해 주세요.' WHERE status = 'running'")
@@ -261,9 +265,7 @@ class Generation:
             if run["provider"] == "demo":
                 output, usage = _demo(context, purpose), {"input_tokens": 0, "output_tokens": 0}
             else:
-                task = asyncio.create_task(self.generate([
-                    {"role": "system", "content": SYSTEM}, {"role": "user", "content": self._message(context)},
-                ], _schema(context, purpose)))
+                task = asyncio.create_task(self.generate(self.messages(context), _schema(context, purpose)))
                 try:
                     while not task.done():
                         await asyncio.wait({task}, timeout=0.4)

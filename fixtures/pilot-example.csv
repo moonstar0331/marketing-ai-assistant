@@ -1,0 +1,5 @@
+pair_id,method,work_type,channel,minutes_to_review,minutes_to_export,revisions,fact_errors,format_errors,source_reused,ad_experiments,conditions,issues,collaboration
+sample-01,baseline,교재 출시,보도자료,55,35,3,1,0,0,0,가상 사례 / 초등 수학 / 자료 3건,수치 재확인,편집부 확인
+sample-01,app,교재 출시,보도자료,38,28,2,0,0,1,0,가상 사례 / 초등 수학 / 자료 3건,,
+sample-01,baseline,교재 출시,배너,21,9,2,0,1,0,0,가상 사례 / 초등 수학 / 배너 15자,글자 수 조정,
+sample-01,app,교재 출시,배너,17,8,1,0,0,1,1,가상 사례 / 초등 수학 / 배너 15자,,광고 운영과 비교 기간 합의

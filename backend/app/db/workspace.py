@@ -23,7 +23,8 @@ class Workspace:
     def original_path(self, digest: str) -> Path:
         return self.directory / "originals" / digest
 
-    def store_original(self, stream: BinaryIO, *, max_bytes: int | None = None) -> tuple[str, int]:
+    def store_original(self, stream: BinaryIO, *, max_bytes: int | None = None,
+                       expected_digest: str | None = None) -> tuple[str, int]:
         originals = self.directory / "originals"
         originals.mkdir(parents=True, exist_ok=True)
         checksum = hashlib.sha256()
@@ -39,8 +40,10 @@ class Workspace:
                     checksum.update(block)
                 temporary.close()
                 digest = checksum.hexdigest()
+                if expected_digest is not None and digest != expected_digest:
+                    raise ValueError("원본 파일의 해시가 일치하지 않습니다.")
                 target = self.original_path(digest)
-                if not target.exists():
+                if expected_digest is not None or not target.exists():
                     os.replace(staging, target)
             finally:
                 temporary.close()

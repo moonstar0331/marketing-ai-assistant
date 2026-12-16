@@ -5,6 +5,7 @@ import { CampaignDetail, Campaigns } from './campaigns';
 import { Logo } from './logo';
 import { applyTheme, initialTheme, useTheme } from './theme';
 import { WorkspaceHome } from './workspace-home';
+import { WorkspaceRecovery } from './workspace-recovery';
 import './styles.css';
 
 applyTheme(initialTheme()); // before the first render, so the page never flashes the wrong theme
@@ -110,6 +111,7 @@ function App() {
             <section aria-labelledby="storage-title">
               <h2 id="storage-title">작업 데이터</h2>
               <p>{screen.status.workspace.storage} · <code>{screen.status.workspace.directory}</code></p>
+              <WorkspaceRecovery request={request} />
             </section>
             <section aria-labelledby="model-title">
               <h2 id="model-title">로컬 모델</h2>

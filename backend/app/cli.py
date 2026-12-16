@@ -13,6 +13,7 @@ import httpx
 from app.api.sessions import Sessions
 from app.config import Settings
 from app.db.database import check_fts
+from app.db.recovery import Recovery
 from app.db.workspace import Workspace
 from app.services.ollama import Ollama
 
@@ -20,7 +21,7 @@ from app.services.ollama import Ollama
 def main() -> int:
     parser = argparse.ArgumentParser(description="Local app setup and validation")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("browser-ticket", "healthcheck", "check-database"):
+    for name in ("browser-ticket", "healthcheck", "check-database", "restore-previous"):
         commands.add_parser(name)
     model = commands.add_parser("probe-model")
     model.add_argument("--context", type=int, choices=(4096, 8192), default=4096)
@@ -44,6 +45,9 @@ def main() -> int:
             with sqlite3.connect(":memory:") as db:
                 check_fts(db)
             print(f"SQLite {sqlite3.sqlite_version}: FTS5 trigram works")
+        elif args.command == "restore-previous":
+            version = Recovery(Workspace(settings.data_dir)).restore_previous()
+            print(f"Restored the previous database (schema {version}). Start the corresponding app version.")
         elif args.command == "probe-model":
             print(json.dumps(asyncio.run(Ollama(settings).probe(args.context)), ensure_ascii=False, indent=2))
         elif args.command == "probe-documents":

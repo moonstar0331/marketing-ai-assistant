@@ -10,10 +10,12 @@ from pydantic import BaseModel, Field
 from app.api.ads import ads_router
 from app.api.campaigns import build_router
 from app.api.editorial import editorial_router
+from app.api.recovery import recovery_router
 from app.api.sessions import COOKIE_NAME, SESSION_SECONDS, Sessions, csrf_token
 from app.config import Settings
 from app.db.catalog import Catalog
 from app.db.documents import Conflict, Documents
+from app.db.recovery import Recovery
 from app.db.workspace import Workspace
 from app.ingestion.formats import MAX_REQUEST_BYTES
 from app.services.ads import MAX_AD_FILE_BYTES, Ads
@@ -31,6 +33,7 @@ class BrowserTicket(BaseModel):
 
 def create_app(settings: Settings, *, embedding_provider=None, extractor=None, generator=None) -> FastAPI:
     workspace = Workspace(settings.data_dir)
+    recovery = Recovery(workspace)
     sessions = Sessions(workspace.database)
     ollama = Ollama(settings)
     catalog = Catalog(workspace.database)
@@ -44,17 +47,18 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        workspace.initialize()
-        documents.clean_staging_files()
-        workspace.recover_interrupted_jobs()
-        generation.recover()
-        workers = [asyncio.create_task(task) for task in (ingestion.run(), search.run(), generation.run())]
-        try:
-            yield
-        finally:
-            for worker in workers:
-                worker.cancel()
-            await asyncio.gather(*workers, return_exceptions=True)
+        with recovery.exclusive_workspace():
+            recovery.start()
+            documents.clean_staging_files()
+            workspace.recover_interrupted_jobs()
+            generation.recover()
+            workers = [asyncio.create_task(task) for task in (ingestion.run(), search.run(), generation.run())]
+            try:
+                yield
+            finally:
+                for worker in workers:
+                    worker.cancel()
+                await asyncio.gather(*workers, return_exceptions=True)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -141,6 +145,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
     app.include_router(build_router(catalog, documents, search, writable_session))
     app.include_router(editorial_router(catalog, documents, facts, drafts, generation, ads, writable_session))
     app.include_router(ads_router(catalog, ads, writable_session))
+    app.include_router(recovery_router(recovery, writable_session))
     app.mount("/assets", StaticFiles(directory=settings.static_dir / "assets", check_dir=False), name="assets")
 
     @app.get("/", include_in_schema=False)

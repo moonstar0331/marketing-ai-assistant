@@ -1,0 +1,13 @@
+services:
+  app:
+    build: !reset null
+    pull_policy: never
+  ollama:
+    pull_policy: never
+    volumes:
+      - type: bind
+        source: ./models
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
