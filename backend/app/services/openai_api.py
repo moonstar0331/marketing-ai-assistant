@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+from contextlib import aclosing, asynccontextmanager
 
 import httpx
 
@@ -71,53 +72,82 @@ class OpenAI:
             raise Conflict("GPT 연결 설정을 확인해 주세요. 전송에 사용할 키 또는 모델이 준비되지 않았습니다.")
         return key
 
-    async def generate(self, payload: dict, key: str) -> tuple[dict, dict]:
-        streaming = payload.get("stream") is True
+    @asynccontextmanager
+    async def _request(self, payload: dict, key: str):
         try:
             async with asyncio.timeout(120), httpx.AsyncClient(timeout=httpx.Timeout(90, connect=10), trust_env=False,
                                          follow_redirects=False, transport=self.transport) as client:
                 headers = {"Authorization": f"Bearer {key}"}
-                if streaming:
-                    async with client.stream("POST", RESPONSES_URL, headers=headers, json=payload) as response:
-                        response.raise_for_status()
-                        result = await _completed_event(response)
-                else:
-                    response = await client.post(RESPONSES_URL, headers=headers, json=payload)
+                async with client.stream("POST", RESPONSES_URL, headers=headers, json=payload) as response:
                     response.raise_for_status()
-                    result = response.json()
+                    yield response
         except httpx.HTTPStatusError as error:
             code = error.response.status_code
             if code in {401, 403}:
-                if streaming:
+                if "max_output_tokens" not in payload:
                     raise OpenAIRequestError("ChatGPT 연결 또는 이 계정의 모델 사용 권한을 확인해 주세요.") from None
                 raise OpenAIRequestError("GPT API 인증 또는 모델 사용 권한을 확인해 주세요.") from None
             if code == 429:
-                if streaming:
+                if "max_output_tokens" not in payload:
                     raise OpenAIRequestError("ChatGPT 플랜의 사용 한도를 확인해 주세요.") from None
                 raise OpenAIRequestError("GPT API 사용 한도에 도달했습니다. 프로젝트 한도와 결제 상태를 확인해 주세요.") from None
             raise OpenAIRequestError("GPT가 요청을 처리하지 못했습니다. 모델 설정과 서비스 상태를 확인해 주세요.") from None
         except (httpx.HTTPError, TimeoutError):
             raise OpenAIRequestError("GPT API에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.") from None
 
-        if not isinstance(result, dict) or result.get("status") != "completed":
-            raise ValueError("Incomplete external response")
-        output = result.get("output")
-        if not isinstance(output, list) or not all(isinstance(item, dict) for item in output):
-            raise ValueError("Invalid external output")
-        messages = [item for item in output if item.get("type") != "reasoning"]
-        if len(messages) != 1 or messages[0].get("type") != "message" or messages[0].get("role") != "assistant":
-            raise ValueError("Unexpected external response")
-        content = messages[0].get("content")
-        if not isinstance(content, list) or len(content) != 1 or not isinstance(content[0], dict) or content[0].get("type") != "output_text":
-            raise ValueError("Refused or invalid external response")
-        usage = result.get("usage") or {}
-        if not isinstance(usage, dict):
-            raise ValueError("Invalid external usage")
-        return json.loads(content[0]["text"]), {key: usage.get(key) for key in ("input_tokens", "output_tokens")}
+    async def generate(self, payload: dict, key: str) -> tuple[dict, dict]:
+        async with self._request(payload, key) as response:
+            if payload.get("stream"):
+                async with aclosing(_response_events(response)) as events:
+                    async for kind, value in events:
+                        if kind == "completed":
+                            result = value
+                            break
+            else:
+                result = json.loads(await response.aread())
+        content, usage, _ = _response_text(result)
+        return json.loads(content), usage
+
+    async def chat(self, payload: dict, key: str):
+        async with self._request(payload, key) as response:
+            async with aclosing(_response_events(response)) as events:
+                async for kind, value in events:
+                    if kind == "completed":
+                        answer, _, phase = _response_text(value, structured=False)
+                        yield kind, (answer, phase)
+                    else:
+                        yield kind, value
 
 
-async def _completed_event(response: httpx.Response) -> dict:
+def _response_text(result: dict, *, structured: bool = True) -> tuple[str, dict, str | None]:
+    if not isinstance(result, dict) or result.get("status") != "completed":
+        raise ValueError("Incomplete external response")
+    output = result.get("output")
+    if not isinstance(output, list) or not all(isinstance(item, dict) for item in output):
+        raise ValueError("Invalid external output")
+    messages = [item for item in output if item.get("type") != "reasoning" and item.get("phase") != "commentary"]
+    if not messages or (structured and len(messages) != 1) or any(
+            item.get("type") != "message" or item.get("role") != "assistant" for item in messages):
+        raise ValueError("Unexpected external response")
+    final = [item for item in messages if item.get("phase") == "final_answer"]
+    texts = []
+    for message in final or messages:
+        content = message.get("content")
+        if not isinstance(content, list) or not content or (structured and len(content) != 1):
+            raise ValueError("Invalid external response content")
+        for part in content:
+            if not isinstance(part, dict) or part.get("type") != "output_text" or not isinstance(part.get("text"), str):
+                raise ValueError("Refused or invalid external response")
+            texts.append(part["text"])
+    usage = result.get("usage") or {}
+    if not isinstance(usage, dict):
+        raise ValueError("Invalid external usage")
+    return "\n\n".join(texts), {key: usage.get(key) for key in ("input_tokens", "output_tokens")}, "final_answer" if final else None
+
+
+async def _response_events(response: httpx.Response):
     data, length = [], 0
+    commentary = set()
     async for line in response.aiter_lines():
         length += len(line)
         if length > 1_048_576:
@@ -130,8 +160,16 @@ async def _completed_event(response: httpx.Response) -> dict:
             if raw == "[DONE]":
                 break
             event = json.loads(raw)
+            if not isinstance(event, dict):
+                raise ValueError("Invalid streaming event")
             if event["type"] == "response.completed":
-                return event["response"]
+                yield "completed", event["response"]
+                return
+            if event["type"] == "response.output_item.added" and (event.get("item") or {}).get("phase") == "commentary":
+                commentary.add(event.get("output_index"))
+            if (event["type"] == "response.output_text.delta" and isinstance(event.get("delta"), str)
+                    and event.get("output_index") not in commentary):
+                yield "delta", event["delta"]
             if event["type"] in {"response.failed", "response.incomplete", "error"}:
                 issue = (event.get("response", {}).get("error") or {}).get("code") or event.get("code", "")
                 if isinstance(issue, str) and issue.startswith("subscription_sharing_usage_"):

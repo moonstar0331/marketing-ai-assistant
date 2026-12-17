@@ -59,7 +59,9 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
   const [question, setQuestion] = useState('');
   const [continuation, setContinuation] = useState<GenerationRun>();
   const [linkedRun, setLinkedRun] = useState<GenerationRun>();
-  const [provider, setProvider] = useState<GenerationProvider>(content.is_demo ? 'demo' : 'local');
+  const [providerChoice, setProvider] = useState<GenerationProvider>();
+  const defaultProvider = content.is_demo ? 'demo' : options?.external.available ? 'openai' : 'local';
+  const provider = providerChoice ?? defaultProvider;
   const [consent, setConsent] = useState('');
   const path = `${campaignApi(campaignId)}/generation`;
   const draftId = draft?.id ?? null;
@@ -83,6 +85,7 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
       if (!alive || item.status !== 'succeeded') return;
       setLinkedRun(item);
       setContinuation(item);
+      setProvider(item.provider);
       if (suggested !== null) setQuestion(item.followup_questions[Number(suggested)] ?? '');
     }).catch(error => { if (alive) setError(errorMessage(error)); });
     return () => { alive = false; };
@@ -92,6 +95,9 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
     void request<GenerationOptions>(`${path}/options`).then(setOptions).catch(error => setError(errorMessage(error)));
   }, [path, request]);
   useEffect(refreshOptions, [refreshOptions, refreshKey]);
+  useEffect(() => {
+    if (options) setProvider(current => current ?? defaultProvider);
+  }, [options, defaultProvider]);
   useEffect(() => {
     if (provider !== 'openai') return;
     refreshOptions();
@@ -191,14 +197,15 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
       <label>실행 방식<select name="provider" value={provider} onChange={event => {
         setProvider(event.target.value as GenerationProvider);
         setConsent('');
-        if (event.target.value === 'openai' && continuation) {
+        if (event.target.value === 'openai' && continuation && continuation.provider !== 'openai') {
           setContinuation(undefined);
-          setQuestion('');
         }
       }}>
         {content.is_demo && <option value="demo">가상 교재 데모</option>}<option value="local">PC 로컬 모델</option>
-        {options?.external.available && <option value="openai">외부 GPT</option>}
+        {(options?.external.available || providerChoice === 'openai') && <option value="openai">GPT</option>}
       </select></label>
+      {!draft && options?.external.available && <p><a href={`/gpt?${new URLSearchParams({ campaign: campaignId })}`}>GPT 작업실에서 자유롭게 대화하기</a></p>}
+      {!options?.external.available && !content.is_demo && <p className="subtle"><a href="/settings#gpt-title">GPT 연결 및 사용 설정</a></p>}
       {external && options?.external.chatgpt.active && <p className="subtle">ChatGPT 플랜 사용 · <a href={CHATGPT_USAGE}
         target="_blank" rel="noreferrer">사용량 관리</a></p>}
       {external && <p className="subtle">GPT에 사용할 발췌는 전송 허용 후 선택할 수 있습니다. 미리보기에서 실제로 보낼 내용을 확인하세요.</p>}
@@ -239,7 +246,8 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
         <input type="checkbox" name="external_memo" /> 전송을 허용한 캠페인 메모 포함
       </label>}
       </Fragment>
-      <button disabled={busy || pending || !options || ((pressRequest || external) && sources.length === 0)}>모델 입력 미리보기</button>
+      <button disabled={busy || pending || !options || (external && !options.external.available)
+        || ((pressRequest || external) && sources.length === 0)}>모델 입력 미리보기</button>
     </form>
     {error && <p className="error-text" role="alert">{error}</p>}
     {(runs.length > 1 || (linkedRun && runs.length > 0)) && <label className="spaced">요청 기록<select value={run?.id ?? ''} onChange={event => {
@@ -300,7 +308,7 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
         <ul className="plain-list">{run.followup_questions.map((prompt, index) => <li key={prompt}>
           {draft ? <a href={`${campaignLink(campaignId, new URLSearchParams({ tab: 'facts', followup: run.id, suggestion: String(index) }))}#follow-up-title`}>
             {prompt}</a> : <button type="button" className="link-button" onClick={() => {
-              if (provider === 'openai') setProvider('local');
+              setProvider(run.provider);
               setContinuation(run);
               setQuestion(prompt);
               document.getElementById('follow-up-input')?.focus();

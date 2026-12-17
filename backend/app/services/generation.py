@@ -201,11 +201,13 @@ class Generation:
                 raise Conflict("후속 질문을 입력해 주세요.")
             previous = None
             if previous_request_id:
-                if purpose != "question" or provider == "openai":
-                    raise Conflict("이전 대화는 PC에서 실행하는 후속 질문에 연결할 수 있습니다.")
+                if purpose != "question":
+                    raise Conflict("이전 대화는 후속 질문에 연결할 수 있습니다.")
                 previous = self.row(db, campaign_id, previous_request_id)
                 if previous["status"] != "succeeded":
                     raise Conflict("응답이 완료된 요청을 선택해 주세요.")
+                if provider == "openai" and previous["provider"] != "openai":
+                    raise Conflict("GPT 후속 질문에는 GPT로 생성한 이전 답변을 선택해 주세요.")
                 self._check_context(db, campaign_id, previous["context"])
             draft = self.drafts.get_row(db, campaign_id, draft_id) if draft_id else None
             source_map = {item["revision_id"]: item for item in active_evidence(db, campaign_id)}
@@ -247,6 +249,15 @@ class Generation:
                     "sources": [source["revision_id"] for source in previous_context["sources"]],
                     "facts": [fact["id"] for fact in previous_context["facts"]],
                 }, *previous_context.get("conversation", [])[:2]]
+                if provider == "openai":
+                    earlier = previous_context.get("external_history", {})
+                    inherited = {
+                        "sources": [source["revision_id"] for source in previous_context["sources"]],
+                        "drafts": [previous_context["related"]["id"]] if previous_context["related"] else [],
+                        "memos": [previous_context["external_memo"]["sha"]] if "external_memo" in previous_context else [],
+                    }
+                    context["external_history"] = {key: list(dict.fromkeys([*values, *earlier.get(key, [])]))
+                                                   for key, values in inherited.items()}
             if channel:
                 channel_template = CHANNELS[channel]
                 revision = self.drafts.revision(db, draft_id, draft["current_revision_id"])
@@ -326,6 +337,12 @@ class Generation:
             self.external.require_draft(db, context["related"]["id"])
         if memo := context.get("external_memo"):
             self.external.require_memo(db, campaign_id, memo["sha"])
+        if history := context.get("external_history"):
+            self.external.require_sources(db, history["sources"])
+            for related in history["drafts"]:
+                self.external.require_draft(db, related)
+            for memo in history["memos"]:
+                self.external.require_memo(db, campaign_id, memo)
 
     def _external_payload(self, context, purpose, model):
         return self.external.client.payload(self.messages(context), _schema(context, purpose, size_constraints=False),

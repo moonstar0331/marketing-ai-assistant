@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { localApi } from './api';
 import { CampaignDetail, Campaigns, NewCampaign } from './campaigns';
+import { GPTWorkspace } from './gpt-workspace';
 import { Logo } from './logo';
 import { SettingsPage } from './settings-page';
 import { applyTheme, initialTheme, useTheme } from './theme';
@@ -38,6 +39,7 @@ function App() {
   const campaign = pathname === '/campaigns' || pathname.startsWith('/campaigns/');
   const campaignId = campaign ? pathname.split('/')[2] : undefined;
   const settings = pathname === '/settings';
+  const gpt = pathname === '/gpt';
   const csrf = screen.state === 'ready' ? screen.csrfToken : '';
   const request = useMemo(() => localApi(csrf), [csrf]);
 
@@ -54,7 +56,8 @@ function App() {
       <header className="app-header">
         <a className="brand" href="/" aria-label="EToos 교재 마케팅 작업실 홈"><Logo /><span className="brand-sub">교재 마케팅 작업실</span></a>
         {screen.state === 'ready' && <nav aria-label="주 메뉴">
-          <a href="/" aria-current={!campaign && !settings ? 'page' : undefined}>홈</a>
+          <a href="/" aria-current={!campaign && !settings && !gpt ? 'page' : undefined}>홈</a>
+          <a href="/gpt" aria-current={gpt ? 'page' : undefined}>GPT 작업실</a>
           <a href="/campaigns" aria-current={campaign ? 'page' : undefined}>캠페인</a>
           <a href="/settings" aria-current={settings ? 'page' : undefined}>설정</a>
         </nav>}
@@ -75,7 +78,8 @@ function App() {
           {campaign && (campaignId === 'new' ? <NewCampaign request={request} />
             : campaignId ? <CampaignDetail id={campaignId} request={request} /> : <Campaigns request={request} />)}
           {settings && <SettingsPage request={request} />}
-          {!campaign && !settings && <WorkspaceHome request={request} />}
+          {gpt && <GPTWorkspace request={request} csrf={csrf} />}
+          {!campaign && !settings && !gpt && <WorkspaceHome request={request} />}
         </>}
       </main>
     </>

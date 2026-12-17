@@ -4,6 +4,13 @@ import { errorMessage, type RequestApi } from './api';
 type TrashItem = { kind: 'campaign' | 'document' | 'draft'; id: string; title: string; campaign_title: string; deleted_at: string };
 const kinds = { campaign: '캠페인', document: '자료', draft: '문구' };
 
+export function TrashIcon() {
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" />
+  </svg>;
+}
+
 export function RemoveButton({ request, url, label, title, description, onRemoved, onError }: {
   request: RequestApi; url: string; label: string; title: string; description?: string;
   onRemoved: () => void; onError: (message: string) => void;
@@ -23,10 +30,7 @@ export function RemoveButton({ request, url, label, title, description, onRemove
 
   return <button type="button" className="remove-button" aria-label={`${label} · ${title}`} title={label} disabled={busy}
     onClick={() => void remove()}>
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      <path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" />
-    </svg>
+    <TrashIcon />
   </button>;
 }
 

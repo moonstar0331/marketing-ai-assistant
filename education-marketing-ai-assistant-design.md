@@ -186,7 +186,7 @@ flowchart LR
 
 ### GPT 우선 대화와 ChatGPT 프로젝트 활용
 
-현재 AI 초안·질문의 제공자 선택은 PC 로컬 모델에서 시작하며, GPT는 캠페인에서 명시적으로 선택하는 구조다. 적용 예정인 작업 순서와 인수 기준은 [GPT 우선 업무 흐름 작업계획](education-marketing-ai-assistant-work-plan.md#gpt-우선-업무-흐름)에 기록한다.
+GPT 사용이 승인되고 계정 또는 키와 모델이 준비되면 AI 초안과 새 캠페인 질문에서 GPT를 기본으로 표시한다. 상단과 캠페인의 **GPT 작업실**에서는 캠페인 자료 없이도 대화를 시작할 수 있다. 계정 자격과 현장 인수 상태는 [GPT 우선 업무 흐름 작업계획](education-marketing-ai-assistant-work-plan.md#gpt-우선-업무-흐름)에 기록한다.
 
 | 실무자가 하려는 일 | 지원 방식 |
 | --- | --- |
@@ -194,6 +194,6 @@ flowchart LR
 | ChatGPT의 특정 프로젝트에서 원래 대화 이어가기 | 캠페인에 권한이 있는 프로젝트·대화의 주소를 저장하고 **ChatGPT에서 열기**로 이동한다. 로그인에 쓰는 OAuth 권한은 프로젝트 목록·기존 대화 조회나 ChatGPT 사이드바와의 동기화를 제공하지 않는다. 프로젝트 지시사항과 첨부를 그대로 사용해야 할 때는 원래 프로젝트에서 작업한다. [로그인 권한 범위](https://developers.openai.com/siwc/token-sharing-open-source) · [ChatGPT 프로젝트](https://help.openai.com/en/articles/10169521-projects-in-chatgpt) |
 | 기존 대화 일부를 앱에서 참고 | 사용자가 내려받은 대화 JSON을 PC에서 열고 필요한 대화를 고른다. 프로젝트 소속을 확인할 수 있으면 필터를 제공하고, 그 정보가 없으면 제목·날짜·본문 검색과 캠페인 수동 지정을 제공한다. 자체 내보내기가 제한된 조직에서는 원본 링크와 필요한 발췌를 직접 등록하는 흐름을 제공한다. [ChatGPT 내보내기 안내](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data) |
 
-- 자유 대화는 기존 GPT 연결·계정별 모델 선택을 재사용하고, 정형 초안의 JSON 스키마 경로와 분리한다. Responses API로 메시지를 보낼 때 필요한 이전 문답을 `input`에 담고 서버는 스트림의 완료 응답을 저장한다. SQLite에 앱의 대화와 메시지를 두고 캠페인 연결은 선택 사항으로 둔다. 앱에서 작성한 문답은 앱 대화 목록에서 다시 열 수 있다. [공식 모델 호출 흐름](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) · [대화 문맥 제약](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+- 자유 대화는 기존 GPT 연결·계정별 모델 선택을 재사용하고, 정형 초안의 JSON 스키마 경로와 분리한다. 사용자가 포함한 최근 8개 메시지를 `input`에 담는다. 서버는 OpenAI 스트림을 줄 단위 JSON으로 브라우저에 중계하고, 완료 응답과 질문을 SQLite에 동시에 저장한다. 캠페인 연결은 선택 사항이다. [공식 모델 호출 흐름](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) · [대화 문맥 제약](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
 - 첫 질문은 캠페인 자료 없이도 작성할 수 있다. 이전 문답·가져온 대화·교재 발췌를 사용할 때는 포함 범위를 표시하고 기존 전송 허용 상태와 요청별 동의를 검증한다. GPT 응답을 초안에 반영할 때는 기존 근거 확인·수정·승인 절차를 거친다. 사용자 승인 뒤 선택한 자료만 보내며, 연결 실패나 한도 초과 시 모델 선택은 사용자에게 맡긴다.
 - OCR·키워드 검색·확인된 사실 검수·템플릿 기반 요청서 기본안은 모델 호출 없이 실행한다. Ollama 임베딩을 사용할 수 없을 때는 키워드 검색을 제공한다. GPT 경로는 로컬 생성 모델 다운로드를 요구하지 않도록 직접 실행과 Docker를 함께 검증한다.

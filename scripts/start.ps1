@@ -2,6 +2,7 @@ param(
     [switch]$Build,
     [switch]$Offline,
     [switch]$OpenAI,
+    [switch]$GptOnly,
     [switch]$NoBrowser
 )
 
@@ -18,6 +19,7 @@ try {
     if ($engine -notmatch '^(\d+)\.' -or [int]$Matches[1] -lt 28) { throw 'Docker Engine 28 or newer is required for loopback-only port publishing.' }
     $compose = @()
     if ($Offline -or (Test-Path -LiteralPath 'release.json')) {
+        if ($GptOnly) { throw 'The offline distribution requires the local model service.' }
         if ($OpenAI) { throw 'The offline distribution does not include the GPT configuration.' }
         if ($Build) { throw 'Build is only available in the source checkout.' }
         $release = Get-Content -Raw -LiteralPath 'release.json' | ConvertFrom-Json
@@ -48,8 +50,14 @@ try {
         }
     }
 
-    Write-Host 'Starting the app and Ollama...'
-    & docker compose @compose --progress plain up -d --no-build --wait --wait-timeout 120
+    $services = @()
+    if ($GptOnly) {
+        $services = @('app')
+        Write-Host 'Starting the app for GPT and local document tools...'
+    } else {
+        Write-Host 'Starting the app and Ollama...'
+    }
+    & docker compose @compose --progress plain up -d --no-build --wait --wait-timeout 120 @services
     if ($LASTEXITCODE -ne 0) {
         $startupExitCode = $LASTEXITCODE
         Write-Host 'Container status:'

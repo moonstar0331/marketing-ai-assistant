@@ -17,19 +17,24 @@ export function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : '요청을 처리하지 못했습니다.';
 }
 
+export async function localResponse(csrfToken: string, path: string, init?: RequestInit) {
+  const headers = new Headers(init?.headers);
+  if (init?.method && init.method !== 'GET') headers.set('X-CSRF-Token', csrfToken);
+  const response = await fetch(path, { ...init, headers });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const message = typeof body.detail === 'string' && /[가-힣]/.test(body.detail)
+      ? body.detail
+      : response.status === 401 ? '브라우저 연결이 만료되었습니다. 실행 스크립트로 다시 열어 주세요.'
+        : '요청을 처리하지 못했습니다. 입력과 실행 상태를 확인해 주세요.';
+    throw new Error(message);
+  }
+  return response;
+}
+
 export function localApi(csrfToken: string): RequestApi {
   return async <T,>(path: string, init?: RequestInit) => {
-    const headers = new Headers(init?.headers);
-    if (init?.method && init.method !== 'GET') headers.set('X-CSRF-Token', csrfToken);
-    const response = await fetch(path, { ...init, headers });
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      const message = typeof body.detail === 'string' && /[가-힣]/.test(body.detail)
-        ? body.detail
-        : response.status === 401 ? '브라우저 연결이 만료되었습니다. 실행 스크립트로 다시 열어 주세요.'
-          : '요청을 처리하지 못했습니다. 입력과 실행 상태를 확인해 주세요.';
-      throw new Error(message);
-    }
+    const response = await localResponse(csrfToken, path, init);
     if (response.status === 204) return undefined as T;
     if (response.headers.has('Content-Disposition')) return await response.blob() as T;
     return await response.json() as T;

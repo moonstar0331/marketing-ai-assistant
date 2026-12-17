@@ -11,6 +11,7 @@ from app.api.ads import ads_router
 from app.api.campaigns import build_router
 from app.api.editorial import editorial_router
 from app.api.external import CHATGPT_COOKIE, external_router
+from app.api.gpt_workspace import gpt_workspace_router
 from app.api.recovery import recovery_router
 from app.api.sessions import COOKIE_NAME, SESSION_SECONDS, Sessions, csrf_token
 from app.api.trash import trash_router
@@ -27,6 +28,7 @@ from app.services.drafts import Drafts
 from app.services.external_policy import ExternalPolicy
 from app.services.facts import Facts
 from app.services.generation import Generation
+from app.services.gpt_workspace import GPTWorkspace
 from app.services.ingestion import Ingestion
 from app.services.ollama import Ollama
 from app.services.openai_api import OpenAI
@@ -51,6 +53,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
     ads = Ads(workspace, drafts)
     external = ExternalPolicy(workspace.database, OpenAI(settings, openai_transport))
     generation = Generation(workspace.database, facts, drafts, settings.generation_model, generator or ollama.generate, external)
+    gpt_workspace = GPTWorkspace(workspace.database, external, drafts)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -96,6 +99,10 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
             length = request.headers.get("content-length", "")
             if not length.isascii() or not length.isdecimal() or len(length) > 10 or int(length) > MAX_AD_FILE_BYTES + 1024 * 1024:
                 return JSONResponse({"detail": "광고 파일은 20MB 이하여야 합니다."}, status_code=413)
+        if request.method == "POST" and request.url.path == "/api/gpt/import":
+            length = request.headers.get("content-length", "")
+            if not length.isascii() or not length.isdecimal() or len(length) > 8 or int(length) > 4 * 1024 * 1024:
+                return JSONResponse({"detail": "한 대화의 텍스트는 JSON 기준 4MiB까지 가져올 수 있습니다."}, status_code=413)
         response = await call_next(request)
         if callback or request.url.path.startswith("/api/") or request.url.path == "/":
             response.headers["Cache-Control"] = "no-store"
@@ -165,6 +172,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
     app.include_router(build_router(catalog, documents, search, writable_session))
     app.include_router(editorial_router(catalog, documents, facts, drafts, generation, ads, writable_session))
     app.include_router(external_router(external, writable_session))
+    app.include_router(gpt_workspace_router(gpt_workspace, writable_session))
     app.include_router(ads_router(catalog, ads, writable_session))
     app.include_router(recovery_router(recovery, writable_session))
     app.include_router(trash_router(Trash(workspace.database), writable_session))
@@ -172,6 +180,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
 
     @app.get("/", include_in_schema=False)
     @app.get("/settings", include_in_schema=False)
+    @app.get("/gpt", include_in_schema=False)
     @app.get("/campaigns", include_in_schema=False)
     @app.get("/campaigns/{campaign_id}", include_in_schema=False)
     def browser_screen():

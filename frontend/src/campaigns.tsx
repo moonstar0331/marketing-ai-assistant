@@ -154,8 +154,11 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
             {campaign.deadline && <span>자료 마감 {campaign.deadline}</span>}
           </p>
         </div>
-        <button className="ghost" aria-expanded={showDetails} aria-controls="campaign-details"
-          onClick={() => setShowDetails(value => !value)}>일정·메모</button>
+        <div className="actions">
+          <a className="button ghost" href={`/gpt?${new URLSearchParams({ campaign: id })}`}>GPT 작업실</a>
+          <button className="ghost" aria-expanded={showDetails} aria-controls="campaign-details"
+            onClick={() => setShowDetails(value => !value)}>일정·메모</button>
+        </div>
       </div>
       <section id="campaign-details" className="campaign-details" aria-label="캠페인 일정과 메모" hidden={!showDetails}>
         <form className="form-stack" onSubmit={update}>

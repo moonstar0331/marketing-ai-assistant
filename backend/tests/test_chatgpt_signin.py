@@ -61,10 +61,17 @@ class ChatGPTSignInTests(unittest.TestCase):
             body = json.loads(request.content)
             self.assertNotIn("max_output_tokens", body)
             self.assertEqual(request.headers["Authorization"], "Bearer renewed-access-token")
-            source = body["text"]["format"]["schema"]["properties"]["citations"]["items"]["enum"][0]
-            result = {"fields": {"copy": "교재 안내"}, "citations": [source], "questions": []}
+            if "text" in body:
+                source = body["text"]["format"]["schema"]["properties"]["citations"]["items"]["enum"][0]
+                result = json.dumps({"fields": {"copy": "교재 안내"}, "citations": [source], "questions": []})
+            else:
+                self.assertFalse(body["store"])
+                self.assertTrue(body["stream"])
+                self.assertTrue(body["instructions"])
+                self.assertNotIn("previous_response_id", body)
+                result = "신간 교재의 학습 대상을 확인해 주세요."
             event = {"type": "response.completed", "response": {"status": "completed", "output": [
-                {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": json.dumps(result)}]}]}}
+                {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": result}]}]}}
             return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
                                   text=f"event: response.completed\r\ndata: {json.dumps(event)}\r\n\r\n")
         self.assertEqual(request.url.path, "/api/accounts/oauth/revoke")
@@ -85,6 +92,20 @@ class ChatGPTSignInTests(unittest.TestCase):
         response = self.client.get("/auth/chatgpt/callback", params={"state": state, "code": "synthetic-code", **extra}, follow_redirects=False)
         self.assertEqual(response.status_code, 303)
         return response.headers["Location"]
+
+    def test_signed_in_account_can_start_a_chat_without_campaign_or_local_model(self):
+        login = self.start()
+        self.assertIn("chatgpt=first", self.callback(login["state"], client_id=self.client_id))
+        self.assertEqual(self.client.post("/api/gpt/chatgpt/models", json={"model": "gpt-test-chatgpt"}, headers=self.headers).status_code, 200)
+        self.assertEqual(self.client.put("/api/gpt/settings", json={"enabled": True, "approved": True}, headers=self.headers).status_code, 200)
+        thread = self.client.post("/api/gpt/threads", json={"title": "교재 문의"}, headers=self.headers).json()["id"]
+        path = f"/api/gpt/threads/{thread}"
+        prompt = {"question": "신간 교재 질문에서 먼저 확인할 것은?"}
+        preview = self.client.post(path + "/preview", json=prompt, headers=self.headers).json()
+        result = self.client.post(path + "/send", json={**prompt, "confirmation": preview["confirmation"]}, headers=self.headers)
+        event = json.loads(result.text)
+        self.assertEqual(event["type"], "completed", result.text)
+        self.assertEqual(event["value"]["messages"][-1]["content"], "신간 교재의 학습 대상을 확인해 주세요.")
 
     def test_reject_wrong_state_bad_nonce_and_unapproved_scope(self):
         first = self.start()
