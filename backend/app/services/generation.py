@@ -2,6 +2,8 @@ import asyncio
 import json
 import sqlite3
 import time
+import unicodedata
+from contextlib import nullcontext
 from pathlib import Path
 from sqlite3 import Connection
 from uuid import uuid4
@@ -94,6 +96,9 @@ def _validate(result: dict, context: dict, purpose: str) -> dict:
         texts = [result[key]]
     if any(not isinstance(text, str) or len(text) > 5000 for text in texts):
         raise ValueError("invalid text")
+    if key == "fields" and any(len(unicodedata.normalize("NFC", fields[label])) > limit
+                               for label, limit in context["limits"].items() if label in fields):
+        raise Conflict("제안이 글자 수 제한을 넘었습니다. 더 짧은 문구를 요청해 주세요.")
     if context.get("channel") == PRESS_REQUEST and any(len(result["fields"][field].strip()) < limit
                                                         for field, limit in (("title", 8), ("lead", 24), ("body", 48))):
         raise Conflict("모델이 요청서 본문을 충분히 작성하지 못했습니다. 입력을 조정하거나 직접 작성에서 원문으로 기본안을 채워 주세요.")
@@ -186,8 +191,8 @@ class Generation:
                     "external_memo_allowed": memo["allowed"]}
 
     def preview(self, campaign_id, purpose, provider, draft_id, question, candidate_ids, source_ids, related_revision_id,
-                include_memo=False, previous_request_id=None):
-        with transaction(self.database) as db:
+                include_memo=False, previous_request_id=None, *, revised_from=None, workflow=False, db=None):
+        with (nullcontext(db) if db is not None else transaction(self.database)) as db:
             campaign = db.execute("SELECT is_demo FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone()
             if campaign is None:
                 raise KeyError(campaign_id)
@@ -241,6 +246,8 @@ class Generation:
             channel = draft["channel"] if draft else None
             context = {"question": question, "channel": channel, "related": related, "facts": facts,
                        "sources": [{**source_map[key], "text": source_map[key]["text"][:260]} for key in references]}
+            if workflow:
+                context["workflow"] = True
             if previous:
                 previous_context, outcome = previous["context"], previous["result"]
                 answer = outcome.get("answer") or "\n".join(outcome.get("fields", {}).values())
@@ -264,7 +271,21 @@ class Generation:
                 editable = PRESS_COPY_FIELDS if channel == PRESS_REQUEST else tuple(key for key in channel_template.fields if key != "link")
                 context["fields"] = {key: channel_template.fields[key] for key in editable}
                 context["limits"] = revision["rules"]["limits"]
-            if len(self._message(context).encode()) > 6900:
+            if revised_from:
+                prior = self.row(db, campaign_id, revised_from)
+                if (not workflow or not prior["context"].get("workflow") or purpose != "draft"
+                        or prior["draft_id"] != draft_id or prior["status"] != "succeeded"):
+                    raise Conflict("이 문구에서 작성이 완료된 제안을 선택해 주세요.")
+                if provider != prior["provider"]:
+                    raise Conflict("이전 제안을 수정할 때는 같은 실행 방식을 사용해 주세요.")
+                self._check_context(db, campaign_id, prior["context"])
+                context["revision_feedback"] = {
+                    "from": revised_from,
+                    "fields": {name: value[:2500 if provider == "openai" else 160]
+                               for name, value in prior["result"]["fields"].items()},
+                }
+            input_limit = 30_000 if workflow and provider == "openai" else 6900
+            if len(self._message(context).encode()) > input_limit:
                 raise Conflict("미리보기의 자료 분량이 큽니다. 발췌나 참고 초안을 줄여 주세요.")
             request_id = str(uuid4())
             digest = None
@@ -273,7 +294,7 @@ class Generation:
                 if include_memo:
                     context["external_memo"] = self.external.require_memo(db, campaign_id)
                 self._check_external(db, campaign_id, context)
-                if len(self._message(context).encode()) > 6900:
+                if len(self._message(context).encode()) > input_limit:
                     raise Conflict("전송할 자료 분량이 큽니다. 발췌나 메모를 줄여 주세요.")
                 model = self.external.client.model
                 context["external_binding"] = self.external.client.binding
@@ -303,8 +324,8 @@ class Generation:
         ).fetchone():
             raise Conflict("참고 문구가 휴지통으로 이동했습니다. 현재 문구로 다시 요청해 주세요.")
 
-    def transition(self, campaign_id, request_id, start, external_confirmation=None):
-        with transaction(self.database) as db:
+    def transition(self, campaign_id, request_id, start, external_confirmation=None, *, db=None):
+        with (nullcontext(db) if db is not None else transaction(self.database)) as db:
             run = self.row(db, campaign_id, request_id)
             if start and run["status"] == "preview":
                 self._check_model(run)
@@ -321,7 +342,7 @@ class Generation:
             else:
                 raise Conflict("현재 상태에서 요청을 변경할 수 없습니다.")
             db.execute("UPDATE generation_requests SET status = ? WHERE id = ?", (target, request_id))
-        return self.get(campaign_id, request_id)
+            return self.row(db, campaign_id, request_id)
 
     def _check_model(self, run):
         if run["provider"] == "local" and run["model"] != self.model:
@@ -395,6 +416,9 @@ class Generation:
             lines.append("이전 대화 발췌 (맥락 참고용. 답변의 근거는 승인 발췌에서 확인):")
             for turn in reversed(history):
                 lines.append(f"이전 질문: {turn['question']}\n이전 응답: {turn['answer']}")
+        if revision := context.get("revision_feedback"):
+            lines.append("수정할 이전 제안 (검증은 현재 근거를 사용):")
+            lines.extend(f"{context['fields'][key]}: {value}" for key, value in revision["fields"].items())
         if memo := context.get("external_memo"):
             lines.append(f"업무 참고 메모: {memo['text']}")
         return "\n".join(lines)
@@ -404,6 +428,8 @@ class Generation:
         system = PRESS_SYSTEM if context["channel"] == PRESS_REQUEST else SYSTEM
         if context.get("conversation"):
             system += " 후속 질문에서는 승인 발췌의 수치도 원문 표기 그대로 사용할 수 있습니다. 과거 응답만으로 주장을 확인하지 마세요."
+        if context.get("revision_feedback"):
+            system += " 이전 제안에 담당자의 수정 요청을 반영해 완성 문구 전체를 다시 쓰세요. 이전 제안의 사실도 승인 발췌로 검증하세요."
         return [{"role": "system", "content": system}, {"role": "user", "content": Generation._message(context)}]
 
     def recover(self):

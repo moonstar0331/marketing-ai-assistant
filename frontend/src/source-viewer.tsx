@@ -34,7 +34,9 @@ const errors: Record<string, string> = {
   extraction_timeout: '페이지 처리 시간이 제한을 초과했습니다.',
 };
 
-export function SourceViewer({ campaignId, version, request }: { campaignId: string; version: Version; request: RequestApi }) {
+export function SourceViewer({ campaignId, version, request, onCorrection }: {
+  campaignId: string; version: Version; request: RequestApi; onCorrection?: () => void;
+}) {
   const query = new URLSearchParams(window.location.search);
   const linked = query.get('version') === version.id;
   const [unit, setUnit] = useState(linked ? query.get('unit') ?? '1' : '1');
@@ -105,6 +107,7 @@ export function SourceViewer({ campaignId, version, request }: { campaignId: str
       const next = await request<Revision>(`${path}/blocks/${selection.block_id}/revisions`, jsonRequest('POST', {
         expected_revision_id: selection.id, text: value,
       }));
+      onCorrection?.();
       await load();
       await select(next);
       setMessage('보정본을 저장하고 검색 색인을 갱신했습니다.');

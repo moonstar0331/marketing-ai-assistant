@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type DocumentSummary, type IndexStatus, type RequestApi, type Version } from './api';
+import { CampaignSummary, type CampaignOverview } from './campaign-workflow';
 import { SourceViewer } from './source-viewer';
 import { RemoveButton } from './trash';
 
@@ -12,6 +13,8 @@ const states: Record<string, string> = {
 export function DocumentsPanel({ campaignId, request }: { campaignId: string; request: RequestApi }) {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [index, setIndex] = useState<IndexStatus>();
+  const [overview, setOverview] = useState<CampaignOverview>();
+  const [summaryRevision, setSummaryRevision] = useState(0);
   const linkedVersion = new URLSearchParams(window.location.search).get('version') ?? '';
   const [selectedId, setSelectedId] = useState(linkedVersion);
   const moveToViewer = useRef(Boolean(linkedVersion));
@@ -42,6 +45,17 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
   }, [refresh]);
 
   const selected = documents.flatMap(document => document.versions).find(version => version.id === selectedId);
+  const documentState = documents.flatMap(document => document.versions.filter(item => item.active).map(item =>
+    `${item.id}:${item.status}:${item.progress.completed}:${item.approved}`)).join(',');
+  useEffect(() => {
+    if (!documentState) { setOverview(undefined); return; }
+    const controller = new AbortController();
+    void request<CampaignOverview>(`${path}/workflow/overview`, { signal: controller.signal }).then(value => {
+      if (!controller.signal.aborted) setOverview(value);
+    }).catch(error => { if (!controller.signal.aborted) setError(errorMessage(error)); });
+    return () => controller.abort();
+  }, [documentState, path, request, summaryRevision]);
+  const processing = documents.some(document => document.versions.some(item => item.active && ['queued', 'running'].includes(item.status)));
   const viewedId = selected?.id;
   useEffect(() => {
     if (viewedId && moveToViewer.current) {
@@ -111,7 +125,7 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
   return (
     <>
       {error && <p role="alert" className="error-text">{error}</p>}
-      <div className="work-grid document-grid">
+      <div className="workflow-documents">
         <section aria-labelledby="import-title">
           <h2 id="import-title">자료 등록</h2>
           <p className="subtle">교재 소개서, 원고, 스캔 이미지를 올리세요.</p>
@@ -140,6 +154,7 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
             </li>)}
           </ul>}
         </section>
+        <CampaignSummary overview={overview} campaignId={campaignId} processing={processing} />
         <section aria-labelledby="document-list-title">
           <div className="section-heading"><h2 id="document-list-title">등록한 자료</h2>
             {documents.some(document => document.versions.some(version => version.active && version.approved)) &&
@@ -184,7 +199,7 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
         </section>
       </div>
       {selected && <div className="source-destination" ref={viewer} tabIndex={-1} role="region" aria-label="선택한 원문">
-        <SourceViewer key={selected.id} campaignId={campaignId} version={selected} request={request} />
+        <SourceViewer key={selected.id} campaignId={campaignId} version={selected} request={request} onCorrection={() => setSummaryRevision(value => value + 1)} />
       </div>}
     </>
   );

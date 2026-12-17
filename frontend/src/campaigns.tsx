@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type Campaign, type RequestApi } from './api';
 import { AdsPanel } from './ads-panel';
+import { CampaignProposals } from './campaign-workflow';
 import { DocumentsPanel } from './documents';
 import { DraftsPanel } from './drafts-panel';
 import { ExternalPermission } from './external-permission';
@@ -15,8 +16,9 @@ const preparation = [
 ];
 
 const steps = [
-  { key: 'documents', label: '자료 준비' },
-  { key: 'content', label: '문구 만들기' },
+  { key: 'documents', label: '자료 등록·요약' },
+  { key: 'proposals', label: 'AI 제안·피드백' },
+  { key: 'content', label: '문구 편집·검토' },
   { key: 'ads', label: '광고 성과' },
 ];
 
@@ -121,7 +123,7 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
   const url = new URLSearchParams(window.location.search);
   const requested = url.get('tab');
   const tab = [...preparation, ...steps].some(item => item.key === requested) ? requested : 'documents';
-  const stage = tab === 'content' || tab === 'ads' ? tab : 'documents';
+  const stage = tab === 'proposals' || tab === 'content' || tab === 'ads' ? tab : 'documents';
   const link = (key: string) => campaignLink(id, new URLSearchParams({ tab: key }));
   useEffect(() => {
     void request<Campaign>(campaignApi(id)).then(setCampaign).catch(error => setError(errorMessage(error)));
@@ -185,6 +187,7 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
         {tab === 'documents' && <DocumentsPanel campaignId={id} request={request} />}
         {tab === 'search' && <SearchPanel campaignId={id} request={request} />}
         {tab === 'facts' && <FactsPanel campaignId={id} request={request} />}
+        {tab === 'proposals' && <CampaignProposals campaignId={id} request={request} />}
         {tab === 'content' && <DraftsPanel campaignId={id} request={request} />}
         {tab === 'ads' && <AdsPanel campaignId={id} request={request} />}
       </div>

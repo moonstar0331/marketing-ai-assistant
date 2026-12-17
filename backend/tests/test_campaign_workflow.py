@@ -1,0 +1,109 @@
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import httpx
+from fastapi.testclient import TestClient
+
+from app.api.sessions import Sessions
+from app.config import Settings
+from app.main import create_app
+from test_external import KEY, ORIGIN, extract_here
+
+
+class CampaignWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        key = root / "key"
+        key.write_text(KEY, encoding="utf-8")
+        self.sent = []
+        settings = Settings(ORIGIN, root / "data", root / "static", "http://127.0.0.1:1", "unused", "unused", "gpt-test", key)
+        self.client = self.enterContext(TestClient(create_app(settings, extractor=extract_here,
+            openai_transport=httpx.MockTransport(self.gpt)), base_url=ORIGIN))
+        ticket = Sessions(settings.data_dir / "workspace.sqlite3").issue_ticket()
+        session = self.client.post("/api/session", headers={"Origin": ORIGIN}, json={"ticket": ticket})
+        self.headers = {"Origin": ORIGIN, "X-CSRF-Token": session.json()["csrfToken"]}
+        campaign = self.write("POST", "/api/campaigns", {"title": "신간", "book_title": "실전 수학", "edition": "초판"}, 201)
+        self.campaign = f"/api/campaigns/{campaign['id']}"
+        self.workflow = self.campaign + "/workflow"
+
+    def gpt(self, request):
+        payload = json.loads(request.content)
+        self.sent.append(payload)
+        schema = payload["text"]["format"]["schema"]["properties"]
+        direction = payload["input"][-1]["content"]
+        fields = {"title": "실전 수학 출간 소식", "lead": "실전 수학을 준비하는 독자에게 교재의 다양한 학습 구성을 소개합니다.",
+                  "body": "교재는 실전 모의고사와 문항별 상세 해설을 담았습니다. 실전 감각을 점검하고 단원별 오답을 다시 살필 수 있습니다.",
+                  "copy": "실전 수학 한 권으로"}
+        if "해설을 앞세워" in direction:
+            fields["copy"] = "상세 해설로 실전 대비"
+        output = {"fields": {key: fields[key] for key in schema["fields"]["required"]},
+                  "citations": [schema["citations"]["items"]["enum"][0]], "questions": []}
+        return httpx.Response(200, json={"status": "completed", "output": [{"type": "message", "role": "assistant",
+                              "content": [{"type": "output_text", "text": json.dumps(output)}]}]})
+
+    def write(self, method, path, data, code=200):
+        res = self.client.request(method, path, headers=self.headers, json=data)
+        self.assertEqual(res.status_code, code, res.text)
+        return res.json()
+
+    def wait(self, predicate, path):
+        for _ in range(120):
+            state = self.client.get(path).json()
+            if predicate(state):
+                return state
+            time.sleep(.05)
+        self.fail(f"처리가 끝나지 않았습니다: {state}")
+
+    def check_cards(self):
+        return self.wait(lambda cards: all(item["run"] and item["run"]["status"] not in ("preview", "running", "queued") for item in cards),
+                         self.workflow + "/proposals")
+
+    def test_upload_review_batch_preview_and_feedback(self):
+        for title, text in [("소개 리플렛", "교재명: 실전 수학\n특장점: 실전 모의고사와 상세 해설을 제공합니다."),
+                            ("서지 정보", "교재 구성: 단원별 오답 분석과 워크북으로 학습을 복습합니다.")]:
+            self.write("POST", self.campaign + "/documents/text", {"title": title, "text": text}, 201)
+        overview = self.wait(lambda data: len(data["documents"]) == 2, self.workflow + "/overview")
+        self.assertIn("워크북", overview["keywords"])
+        self.assertIn("해설", overview["keywords"])
+        highlights = [item for doc in overview["documents"] for item in doc["highlights"]]
+        self.assertTrue(all(not item["approved"] and not item["external_allowed"] for item in highlights))
+        self.assertEqual({"소개 리플렛.txt", "서지 정보.txt"}, {item["title"] for item in overview["documents"]})
+        self.write("PUT", "/api/gpt/settings", {"enabled": True, "approved": True})
+        body = {"channels": ["press_request", "press", "banner15", "banner21"], "provider": "openai",
+                "source_ids": overview["suggested_source_ids"]}
+        preview_path = self.workflow + "/proposals/preview"
+        start_path = self.workflow + "/proposals/start"
+        self.write("POST", preview_path, body, 409)
+        cards = self.write("POST", preview_path, {**body, "authorize_sources": True}, 201)
+        confirmations = [{"id": item["run"]["id"], "confirmation": item["run"]["external_payload_digest"]} for item in cards]
+        self.write("POST", start_path, {"requests": [*confirmations[:3], {**confirmations[3], "confirmation": "a" * 64}]}, 409)
+        self.assertEqual([item["run"]["status"] for item in self.client.get(self.workflow + "/proposals").json()], ["preview"] * 4)
+        self.assertEqual(self.sent, [])
+        self.write("POST", start_path, {"requests": confirmations})
+        cards = self.check_cards()
+        self.assertEqual([item["run"]["status"] for item in cards], ["succeeded"] * 4)
+        self.assertEqual(len(self.sent), 4)
+        banner = next(item["run"] for item in cards if item["channel"] == "banner15")
+        draft_path = self.campaign + "/content/" + banner["draft_id"]
+        self.assertEqual(self.client.get(draft_path).json()["revision"]["fields"]["copy"], "")
+        applied = self.write("POST", f"{self.campaign}/generation/{banner['id']}/apply",
+                             {"expected_revision_id": banner["base_revision_id"]})
+        feedback = self.write("POST", self.workflow + "/proposals/banner15/feedback",
+                              {"request_id": banner["id"], "text": "해설을 앞세워 간결하게 써 주세요."}, 201)
+        latest = self.client.get(self.workflow + "/proposals").json()[2]
+        self.assertEqual(latest["previous"]["id"], banner["id"])
+        self.assertIn(banner["result"]["fields"]["copy"], feedback["external_messages"][-1]["content"])
+        reference = body["source_ids"][0]
+        self.write("PUT", f"{self.campaign}/gpt/source/{reference}", {"allowed": False})
+        confirmation = {"id": feedback["id"], "confirmation": feedback["external_payload_digest"]}
+        self.write("POST", start_path, {"requests": [confirmation]}, 409)
+        self.assertEqual(len(self.sent), 4)
+        self.write("PUT", f"{self.campaign}/gpt/source/{reference}", {"allowed": True})
+        self.write("POST", start_path, {"requests": [confirmation]})
+        revised = self.check_cards()[2]["run"]
+        self.assertEqual(revised["result"]["fields"]["copy"], "상세 해설로 실전 대비")
+        self.assertEqual(self.client.get(draft_path).json()["current_revision_id"], applied["current_revision_id"])
+        self.assertEqual(revised["base_revision_id"], applied["current_revision_id"])

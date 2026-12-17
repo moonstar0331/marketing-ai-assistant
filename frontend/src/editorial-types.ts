@@ -49,7 +49,7 @@ export type GenerationRun = {
   external_messages?: { role: string; content: string }[];
   status: 'preview' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   context: { facts: { id: string; label: string; value: string; unit: string }[]; sources: Evidence[]; related: { channel: string; text: string } | null; question: string;
-    conversation?: { question: string; answer: string }[] };
+    conversation?: { question: string; answer: string }[]; revision_feedback?: { from: string; fields: Record<string, string> } };
   result: { citations: number[]; questions: string[]; fields?: Record<string, string>; answer?: string } | null;
   error: string | null; applied_revision_id: number | null; elapsed_ms: number | null;
   usage: { input_tokens: number | null; output_tokens: number | null } | null;

@@ -67,17 +67,21 @@ class Drafts:
         return revision_id
 
     def create(self, campaign_id: str, channel: str) -> dict:
+        with transaction(self.database) as db:
+            draft_id = self.create_in(db, campaign_id, channel)
+        return self.detail(campaign_id, draft_id)
+
+    def create_in(self, db: Connection, campaign_id: str, channel: str) -> str:
         template = CHANNELS.get(channel)
         if template is None:
             raise KeyError(channel)
         draft_id = str(uuid4())
-        with transaction(self.database) as db:
-            if not db.execute("SELECT 1 FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone():
-                raise KeyError(campaign_id)
-            db.execute("INSERT INTO drafts (id, campaign_id, channel, created_at) VALUES (?, ?, ?, ?)", (draft_id, campaign_id, channel, now()))
-            self.append(db, self.get_row(db, campaign_id, draft_id), dict.fromkeys(template.fields, ""),
-                        {"limits": template.limits, "blocked": DEFAULT_BLOCKED}, [], "새 산출물")
-        return self.detail(campaign_id, draft_id)
+        if not db.execute("SELECT 1 FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone():
+            raise KeyError(campaign_id)
+        db.execute("INSERT INTO drafts (id, campaign_id, channel, created_at) VALUES (?, ?, ?, ?)", (draft_id, campaign_id, channel, now()))
+        self.append(db, self.get_row(db, campaign_id, draft_id), dict.fromkeys(template.fields, ""),
+                    {"limits": template.limits, "blocked": DEFAULT_BLOCKED}, [], "새 산출물")
+        return draft_id
 
     def list(self, campaign_id: str) -> list[dict]:
         with connection(self.database) as db:

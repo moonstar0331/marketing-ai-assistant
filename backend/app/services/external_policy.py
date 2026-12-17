@@ -1,5 +1,6 @@
 import hashlib
 import json
+from contextlib import nullcontext
 from pathlib import Path
 
 from app.db.database import connection, transaction
@@ -82,8 +83,8 @@ class ExternalPolicy:
             raise KeyError(revision_id)
         return {"allowed": bool(row["external_allowed"])}
 
-    def update_permission(self, campaign_id: str, kind: str, revision_id: int, allowed: bool) -> dict:
-        with transaction(self.database) as db:
+    def update_permission(self, campaign_id: str, kind: str, revision_id: int, allowed: bool, *, db=None) -> dict:
+        with (nullcontext(db) if db is not None else transaction(self.database)) as db:
             self.permission(db, campaign_id, kind, revision_id)
             if allowed:
                 if kind == "source" and not self._revision(db, kind, revision_id)["approved"]:

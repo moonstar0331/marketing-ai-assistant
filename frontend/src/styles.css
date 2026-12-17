@@ -333,6 +333,21 @@ table.metrics tbody th[scope="row"] { min-width: 9.5rem; }
 .chat-preview .check { margin-block: .55rem; }
 .chat-layout input[type="file"] { max-width: 100%; }
 
+.workflow-documents, .campaign-summary-grid, .campaign-proposal-grid { display: grid; gap: 1rem; }
+.campaign-summary-grid, .campaign-proposal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.campaign-summary-grid article { min-width: 0; border: 1px solid var(--line); border-radius: .65rem; padding: 1rem; overflow-wrap: anywhere; }
+.campaign-summary-grid article ul { margin-top: .6rem; }
+.campaign-summary-grid article li p { margin: .4rem 0 .08rem; }
+.campaign-proposal-grid { margin-top: 1rem; align-items: start; }
+.guided-channels { display: flex; flex-wrap: wrap; column-gap: 1rem; }
+.guided-sources { display: grid; gap: .55rem; max-height: min(22rem, 55vh); overflow: auto; padding: .4rem; overflow-wrap: anywhere; }
+.guided-model { max-width: 18rem; }
+#bundle-preview-title { margin-bottom: .25rem; }
+
+@media (max-width: 760px) {
+  .campaign-summary-grid, .campaign-proposal-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 760px) {
   .chat-layout { grid-template-columns: minmax(0, 1fr); }
   .chat-thread-list { max-height: 8rem; }
