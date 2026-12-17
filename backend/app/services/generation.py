@@ -13,7 +13,8 @@ import httpx
 from app.db.catalog import now
 from app.db.database import connection, transaction
 from app.db.documents import Conflict
-from app.services.channels import CHANNELS, PRESS_COPY_FIELDS, PRESS_REQUEST, TEMPLATE_VERSION, allowed_numbers, numeric_claims
+from app.services.channels import (BANNER_CHANNELS, CHANNELS, PRESS_COPY_FIELDS, PRESS_REQUEST, TEMPLATE_VERSION,
+                                   allowed_numbers, numeric_claims)
 from app.services.drafts import Drafts
 from app.services.external_policy import ExternalPolicy, text_digest
 from app.services.facts import Facts, active_evidence
@@ -85,7 +86,7 @@ def _validate(result: dict, context: dict, purpose: str) -> dict:
     citations, questions = result["citations"], result["questions"]
     allowed = {item["revision_id"] for item in context["sources"]}
     if not isinstance(citations, list) or len(citations) > 12 or any(type(value) is not int or value not in allowed for value in citations):
-        raise ValueError("invalid citation")
+        raise Conflict("모델이 선택한 자료에 없는 발췌를 인용했습니다. 문구의 근거가 되는 원문을 골라 다시 요청해 주세요.")
     if not isinstance(questions, list) or len(questions) > 12 or any(not isinstance(text, str) or len(text) > 500 for text in questions):
         raise ValueError("invalid questions")
     if key == "fields":
@@ -108,15 +109,15 @@ def _validate(result: dict, context: dict, purpose: str) -> dict:
             return result
         raise ValueError("empty text")
     if not citations:
-        raise ValueError("missing citation")
+        raise Conflict("모델이 원문 근거를 인용하지 않았습니다. 문구의 근거가 되는 원문을 골라 다시 요청해 주세요.")
     facts = [fact for fact in context["facts"] if fact["revision_id"] in citations]
-    quantities = allowed_numbers(facts)
-    if context.get("channel") == PRESS_REQUEST or context.get("conversation"):
-        quantities.update(*(numeric_claims(item["text"]) for item in context["sources"] if item["revision_id"] in citations))
+    evidence = [item["text"] for item in context["sources"] if item["revision_id"] in citations]
+    quantities = allowed_numbers(facts, channel=context.get("channel"), cited_text=evidence)
+    if context.get("conversation"):
+        quantities.update(*(numeric_claims(text) for text in evidence))
     if set().union(*(numeric_claims(text) for text in texts)) - quantities:
-        raise ValueError("unconfirmed quantity")
+        raise Conflict("제안에 근거에서 확인할 수 없는 숫자나 단위가 있습니다. 사실 확인에서 수치를 확정하거나 숫자가 없는 발췌를 골라 다시 요청해 주세요.")
     if context.get("press_format"):
-        evidence = [item["text"] for item in context["sources"] if item["revision_id"] in citations]
         if unsupported_quote(fields, evidence):
             raise Conflict("선택한 원문에서 확인할 수 없는 직접 인용이 있습니다. 발언 원문을 추가하거나 인용 없이 요청해 주세요.")
         # A short excerpt or incomplete launch material should not trigger invented copy just to meet a target.
@@ -262,6 +263,8 @@ class Generation:
                        "sources": [{**source_map[key], "text": source_map[key]["text"][:excerpt_limit]} for key in references]}
             if press_format:
                 context["press_format"] = press_format
+            if channel in BANNER_CHANNELS:
+                context["banner_format"] = True
             if workflow:
                 context["workflow"] = True
             if previous:
@@ -322,7 +325,8 @@ class Generation:
                    prompt_version, template_version, context, status, created_at, external_payload_digest)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preview', ?, ?)""",
                 (request_id, campaign_id, draft_id, draft["current_revision_id"] if draft else None, purpose, provider, model,
-                 2 if press_format else PROMPT_VERSION, TEMPLATE_VERSION if draft else None, json.dumps(context, ensure_ascii=False), now(), digest),
+                 3 if context.get("banner_format") else 2 if press_format else PROMPT_VERSION,
+                 TEMPLATE_VERSION if draft else None, json.dumps(context, ensure_ascii=False), now(), digest),
             )
             return self.row(db, campaign_id, request_id)
 
@@ -451,6 +455,12 @@ class Generation:
             system += " " + PRESS_FORMAT_GUIDE
             if "closing" not in context["fields"]:
                 system += " 마무리는 현재 작성 필드에서 제외하고 확인 사항만 남기세요."
+        if context.get("banner_format"):
+            system += (
+                " 공백과 문장부호를 포함해 글자 수 제한 안에서 배너 문구 한 줄만 작성하세요."
+                " 교재명에 포함된 숫자와 '제' 표기는 인용한 발췌에 그대로 있을 때 쓸 수 있습니다."
+                " 그 밖의 숫자와 단위는 확인 사실에 있을 때만 쓰고, 교재명의 숫자를 문항 수로 바꾸지 마세요."
+            )
         if context.get("conversation"):
             system += " 후속 질문에서는 승인 발췌의 수치도 원문 표기 그대로 사용할 수 있습니다. 과거 응답만으로 주장을 확인하지 마세요."
         if context.get("revision_feedback"):
@@ -508,7 +518,7 @@ class Generation:
         except (httpx.HTTPError, OSError, TimeoutError):
             status, error = "failed", "로컬 모델에 연결하지 못했습니다. Ollama 상태를 확인해 주세요."
         except (ValueError, TypeError, KeyError):
-            status, error = "failed", "모델 응답의 형식, 인용 또는 수치가 검증을 통과하지 못했습니다."
+            status, error = "failed", "모델이 요청한 형식으로 응답하지 않았습니다. 다시 요청하거나 생성 모델을 변경해 주세요."
         with transaction(self.database) as db:
             if status == "succeeded":
                 try:

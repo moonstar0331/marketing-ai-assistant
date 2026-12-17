@@ -19,6 +19,7 @@ class CampaignWorkflowTests(unittest.TestCase):
         key = root / "key"
         key.write_text(KEY, encoding="utf-8")
         self.sent = []
+        self.banner_output = None
         settings = Settings(ORIGIN, root / "data", root / "static", "http://127.0.0.1:1", "unused", "unused", "gpt-test", key)
         self.client = self.enterContext(TestClient(create_app(settings, extractor=extract_here,
             openai_transport=httpx.MockTransport(self.gpt)), base_url=ORIGIN))
@@ -41,6 +42,8 @@ class CampaignWorkflowTests(unittest.TestCase):
             fields["copy"] = "상세 해설로 실전 대비"
         output = {"fields": {key: fields[key] for key in schema["fields"]["required"]},
                   "citations": [schema["citations"]["items"]["enum"][0]], "questions": []}
+        if self.banner_output is not None and "copy" in output["fields"]:
+            output = self.banner_output
         return httpx.Response(200, json={"status": "completed", "output": [{"type": "message", "role": "assistant",
                               "content": [{"type": "output_text", "text": json.dumps(output)}]}]})
 
@@ -107,3 +110,43 @@ class CampaignWorkflowTests(unittest.TestCase):
         self.assertEqual(revised["result"]["fields"]["copy"], "상세 해설로 실전 대비")
         self.assertEqual(self.client.get(draft_path).json()["current_revision_id"], applied["current_revision_id"])
         self.assertEqual(revised["base_revision_id"], applied["current_revision_id"])
+
+    def test_numbered_book_title_in_banner_requires_cited_evidence_without_fact_review(self):
+        self.write("POST", self.campaign + "/documents/text",
+                   {"title": "신간 소개", "text": "교재명: 본 수능실전 500제"}, 201)
+        self.write("POST", self.campaign + "/documents/text",
+                   {"title": "교재 구성", "text": "교재 구성: 실전 모의고사와 해설"}, 201)
+        overview = self.wait(lambda data: len(data["documents"]) == 2, self.workflow + "/overview")
+        highlights = [item for document in overview["documents"] for item in document["highlights"]]
+        title_source = next(item["revision_id"] for item in highlights if "500제" in item["text"])
+        other_source = next(item["revision_id"] for item in highlights if "500제" not in item["text"])
+        self.write("PUT", "/api/gpt/settings", {"enabled": True, "approved": True})
+        request = {"channels": ["banner21"], "provider": "openai", "source_ids": [title_source, other_source],
+                   "authorize_sources": True}
+        banner_copy = "본 수능실전 500제로 실전 대비"
+        for copy, citations, error in (
+            (banner_copy, [title_source], None),
+            (banner_copy, [other_source], "숫자나 단위"),
+            ("500문항으로 실전 대비", [title_source], "숫자나 단위"),
+            (banner_copy, [], "원문 근거를 인용하지 않았습니다"),
+            ("본 수능실전 500제로 대비하는 새로운 시험 시즌", [title_source], "글자 수 제한"),
+        ):
+            with self.subTest(copy=copy, citations=citations):
+                self.banner_output = {"fields": {"copy": copy}, "citations": citations, "questions": []}
+                cards = self.write("POST", self.workflow + "/proposals/preview", request, 201)
+                preview = cards[3]["run"]
+                self.assertEqual(preview["context"]["facts"], [])
+                self.assertIn("교재명의 숫자를 문항 수로 바꾸지 마세요", preview["external_messages"][0]["content"])
+                self.write("POST", self.workflow + "/proposals/start", {"requests": [
+                    {"id": preview["id"], "confirmation": preview["external_payload_digest"]}]})
+                cards = self.wait(lambda items: items[3]["run"]["status"] in ("failed", "succeeded"), self.workflow + "/proposals")
+                run = cards[3]["run"]
+                if error:
+                    self.assertEqual(run["status"], "failed")
+                    self.assertIn(error, run["error"])
+                else:
+                    self.assertEqual(run["status"], "succeeded", run["error"])
+                    applied = self.write("POST", f"{self.campaign}/generation/{run['id']}/apply",
+                                         {"expected_revision_id": run["base_revision_id"]})
+                    self.assertEqual(applied["revision"]["fields"]["copy"], banner_copy)
+                    self.assertEqual(applied["validation"]["errors"], [])

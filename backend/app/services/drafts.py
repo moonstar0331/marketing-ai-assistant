@@ -108,7 +108,7 @@ class Drafts:
         eligible = {source["revision_id"]: source["text"] for source in active_evidence(db, draft["campaign_id"])}
         facts = [dict(item["confirmed"], field=item["field"]) for item in self.facts.table(draft["campaign_id"], db)
                  if item["confirmed"] and item["confirmed"]["source"]["revision_id"] in revision["citations"]]
-        cited_text = tuple(eligible[key] for key in revision["citations"] if key in eligible) if draft["channel"] == PRESS_REQUEST else ()
+        cited_text = tuple(eligible[key] for key in revision["citations"] if key in eligible)
         result = validate_fields(draft["channel"], revision["fields"], revision["rules"], facts, revision["citations"], cited_text=cited_text)
         if draft["channel"] == PRESS_REQUEST:
             result["warnings"].extend(request_length_notes(revision["fields"]))

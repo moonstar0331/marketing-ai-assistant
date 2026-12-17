@@ -1,5 +1,6 @@
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -7,6 +8,7 @@ TEMPLATE_VERSION = 1
 DEFAULT_BLOCKED = ["무조건 합격", "100% 보장"]
 PRESS_REQUEST = "press_request"
 PRESS_COPY_FIELDS = ("title", "lead", "body")
+BANNER_CHANNELS = ("banner15", "banner21")
 
 
 @dataclass(frozen=True)
@@ -34,8 +36,11 @@ CHANNELS = {
     "ad": Channel("광고 소재", {"title": "제목", "audience": "대상", "body": "소재 문구", "variant": "대체 문구", "link": "링크"}, {}, ("link",)),
 }
 
-# Attach units to numbers before checking them. A confirmed count cannot justify a percentage or price.
-NUMBERS = re.compile(r"(?<![\d,.])(\d+(?:,\d{3})*(?:\.\d+)?)\s*(문항|문제|개월|개|회|권|쪽|페이지|학년|년|월|일|원|명|시간|분|주|%|퍼센트)?")
+# Keep compact title markers such as 500제 distinct from item counts such as 500문항.
+NUMBERS = re.compile(
+    r"(?<![\d,.])(\d+(?:,\d{3})*(?:\.\d+)?)\s*"
+    r"(문항|문제|개월|개|회|권|쪽|페이지|학년|년|월|일|원|명|시간|분|주|%|퍼센트|(?<!\s)제)?"
+)
 DATES = re.compile(r"(?<!\d)(\d{4})\s*(?:년\s*|[-./])(\d{1,2})\s*(?:월\s*|[-./])(\d{1,2})\s*일?(?!\d)")
 UNIT_ALIASES = {"문제": "문항", "페이지": "쪽", "퍼센트": "%"}
 CURRICULUM = re.compile(r"\b\d{4}\s*(?:년\s*)?개정\s*교육\s*과정")
@@ -54,8 +59,13 @@ def numeric_claims(text: str, *, items: bool = False) -> set[tuple[str, str]]:
     return claims
 
 
-def allowed_numbers(facts: list[dict]) -> set[tuple[str, str]]:
-    return set().union(*(numeric_claims(fact["value"] + fact.get("unit", ""), items=fact["field"] == "items") for fact in facts))
+def allowed_numbers(facts: list[dict], *, channel: str | None = None, cited_text: Sequence[str] = ()) -> set[tuple[str, str]]:
+    allowed = set().union(*(numeric_claims(fact["value"] + fact.get("unit", ""), items=fact["field"] == "items") for fact in facts))
+    if channel == PRESS_REQUEST:
+        allowed.update(*(numeric_claims(text) for text in cited_text))
+    elif channel in BANNER_CHANNELS:
+        allowed.update(claim for text in cited_text for claim in numeric_claims(text) if claim[1] == "제")
+    return allowed
 
 
 def format_number(number: str, unit: str) -> str:
@@ -66,9 +76,7 @@ def validate_fields(channel: str, fields: dict[str, str], rules: dict, facts: li
                     *, cited_text: tuple[str, ...] = ()) -> dict:
     template = CHANNELS[channel]
     errors, warnings, counts = [], [], {}
-    allowed = allowed_numbers(facts)
-    if channel == PRESS_REQUEST:
-        allowed.update(*(numeric_claims(text) for text in cited_text))
+    allowed = allowed_numbers(facts, channel=channel, cited_text=cited_text)
     for key, label in template.fields.items():
         text = fields.get(key, "")
         if not text.strip() and key not in template.optional:
@@ -90,7 +98,7 @@ def validate_fields(channel: str, fields: dict[str, str], rules: dict, facts: li
         difference = numeric_claims(text) - allowed
         if difference:
             numbers = ", ".join(format_number(*value) for value in sorted(difference))
-            basis = "선택한 원문이나 확인 사실" if channel == PRESS_REQUEST else "확인된 사실"
+            basis = "선택한 원문이나 확인 사실" if channel == PRESS_REQUEST or channel in BANNER_CHANNELS else "확인된 사실"
             errors.append(f"{label}에 {basis}에서 찾을 수 없는 수치가 있습니다 — {numbers}")
     combined = "\n".join(text for key, text in fields.items()
                          if key != "link" and (channel != PRESS_REQUEST or key in (*PRESS_COPY_FIELDS, "closing")))
@@ -98,7 +106,8 @@ def validate_fields(channel: str, fields: dict[str, str], rules: dict, facts: li
     if titles and not any(title in combined for title in titles):
         warnings.append("사실표의 교재명 표기가 문구에 들어가는지 확인해 주세요.")
     curriculum_values = {re.sub(r"\s+", "", fact["value"]) for fact in facts if fact["field"] == "curriculum"}
-    curriculum_values.update(re.sub(r"\s+", "", match) for text in cited_text for match in CURRICULUM.findall(text))
+    if channel == PRESS_REQUEST:
+        curriculum_values.update(re.sub(r"\s+", "", match) for text in cited_text for match in CURRICULUM.findall(text))
     if any(re.sub(r"\s+", "", match) not in curriculum_values for match in CURRICULUM.findall(combined)):
         errors.append("교육과정 표기를 사실표의 확인값과 맞춰 주세요.")
     if not citations:
