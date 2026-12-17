@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AlertModal } from './modal';
 import { campaignApi, errorMessage, jsonRequest, type RequestApi } from './api';
 import type { Overlap } from './ads-types';
 import { SummaryCells, MetricsHead } from './ads-metrics';
@@ -28,7 +29,7 @@ export function AdOverlaps({ campaignId, request, overlaps, onChanged }: {
     <section aria-labelledby="ad-overlap-title" className="spaced-section">
       <h2 id="ad-overlap-title">겹치는 범위 {overlaps.filter(item => item.state !== 'resolved').length > 0 && `· 선택 필요 ${overlaps.filter(item => item.state !== 'resolved').length}곳`}</h2>
       <p className="subtle">일별 행과 기간 집계가 같은 날짜를 포함하면 이중 합산을 막기 위해 자동으로 합산하지 않습니다. 사용할 집계 기준을 선택해 주세요.</p>
-      {error && <p role="alert" className="error-text">{error}</p>}
+      <AlertModal message={error} />
       {overlaps.map(item => <div key={item.key} className="fact-row">
         <h3>{item.creative} · {item.start} ~ {item.end}</h3>
         <p className="subtle">{item.channel || '채널 미지정'}{item.account && ` · 계정 ${item.account}`} · {item.currency} · 전환 정의 {item.conversion_definition || '미지정'}</p>

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { AlertModal } from './modal';
 import { errorMessage, jsonRequest, type RequestApi } from './api';
 
 type ChatGPTAccount = { id: string; label: string };
@@ -26,7 +27,6 @@ export function ExternalSettings({ request }: { request: RequestApi }) {
   const [message, setMessage] = useState(outcomes[outcome] ?? '');
   const [account, setAccount] = useState('');
   const [models, setModels] = useState<Model[]>([]);
-  const welcome = useRef<HTMLDialogElement>(null);
   const active = status?.chatgpt.accounts.find(item => item.id === status.chatgpt.active);
 
   useEffect(() => {
@@ -35,7 +35,6 @@ export function ExternalSettings({ request }: { request: RequestApi }) {
   }, [request]);
 
   useEffect(() => {
-    if (outcome === 'first') welcome.current?.showModal();
     if (outcome) {
       const url = new URL(window.location.href);
       url.searchParams.delete('chatgpt');
@@ -133,11 +132,8 @@ export function ExternalSettings({ request }: { request: RequestApi }) {
         {status.enabled ? 'GPT 사용 중지' : 'GPT 사용 허용'}
       </button>
     </div>}
-    {error && <p role="alert">{error}</p>}
-    <dialog ref={welcome} aria-labelledby="chatgpt-welcome">
-      <h3 id="chatgpt-welcome">ChatGPT 플랜을 연결했습니다</h3>
-      <p>연결된 계정의 플랜 사용량이 적용됩니다. <a href={CHATGPT_USAGE} target="_blank" rel="noreferrer">ChatGPT 사용량 관리</a></p>
-      <form method="dialog"><button>확인</button></form>
-    </dialog>
+    <AlertModal message={error} />
+    {outcome === 'first' && <AlertModal title="ChatGPT 플랜을 연결했습니다" tone="info"
+      message="연결된 계정의 플랜 사용량이 적용됩니다." linkHref={CHATGPT_USAGE} linkLabel="ChatGPT 사용량 관리" externalLink />}
   </section>;
 }

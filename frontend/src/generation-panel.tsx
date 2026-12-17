@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertModal } from './modal';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import { evidenceLink, type ContentIndex, type DraftDetail, type Evidence, type GenerationOptions, type GenerationProvider, type GenerationRun } from './editorial-types';
 import { sourceLabel } from './source-viewer';
@@ -249,7 +250,7 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
       <button disabled={busy || pending || !options || (external && !options.external.available)
         || ((pressRequest || external) && sources.length === 0)}>모델 입력 미리보기</button>
     </form>
-    {error && <p className="error-text" role="alert">{error}</p>}
+    <AlertModal message={error} />
     {(runs.length > 1 || (linkedRun && runs.length > 0)) && <label className="spaced">요청 기록<select value={run?.id ?? ''} onChange={event => {
       setChosen(event.target.value);
       setConsent('');
@@ -284,10 +285,9 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
           {turn.question && <p>이전 질문 · {turn.question}</p>}<p>이전 응답 · {turn.answer}</p>
         </div>)}
       </details>}
-      {run.error && <p className="error-text" role="alert">{run.error}
-        {run.error.includes('Ollama') && <> <a href="/settings#model-title">AI 연결 설정</a></>}
-        {run.provider === 'openai' && <> <a href="/settings#gpt-title">외부 GPT 설정</a></>}
-      </p>}
+      {run.error && <AlertModal key={run.id} title="AI 요청 오류" message={run.error}
+        linkHref={run.provider === 'openai' ? '/settings#gpt-title' : run.error.includes('Ollama') ? '/settings#model-title' : undefined}
+        linkLabel={run.provider === 'openai' ? '외부 GPT 설정' : 'AI 연결 설정'} />}
       <div className="actions">
         {run.status === 'preview' && <button disabled={busy || (externalPreview && consent !== run.id)}
           onClick={() => void transition('start')}>{externalPreview ? '동의하고 GPT에 전송' : '이 입력으로 실행'}</button>}

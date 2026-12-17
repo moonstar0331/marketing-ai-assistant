@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertModal } from './modal';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import { evidenceLink, type Evidence, type GenerationProvider, type GenerationRun } from './editorial-types';
 import type { ExternalStatus } from './external-settings';
@@ -185,7 +186,7 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
           || (provider === 'openai' && !overview.external.available) || (needsPermission && !granted)}>제안 입력 미리보기</button>
           <a href={facts}>교재명·수치 등 사실 확인</a></div>
       </form>}
-      {error && <p className="error-text" role="alert">{error}</p>}
+      <AlertModal message={error} />
     </section>
     {!!previews.length && <section className="spaced-section form-stack external-preview" ref={previewArea} tabIndex={-1} aria-labelledby="bundle-preview-title">
       <h2 id="bundle-preview-title">제안에 사용할 입력 · {previews.length}종</h2>
@@ -227,7 +228,7 @@ function ProposalCard({ item, campaignId, busy, sendFeedback, apply, cancel }: {
   const editLink = run?.draft_id && campaignLink(campaignId, new URLSearchParams({ tab: 'content', draft: run.draft_id }));
   return <section className="task-panel form-stack" aria-label={`${item.label} 제안`}>
     <div className="section-heading"><h3>{item.label}</h3>{run && <span className="chip">{statuses[run.status]}</span>}</div>
-    {run?.error && <p className="error-text" role="alert">{run.error}</p>}
+    {run?.error && <AlertModal key={run.id} title={`${item.label} 제안 오류`} message={run.error} />}
     {run && ['running', 'queued'].includes(run.status) && <button type="button" disabled={busy} className="ghost" onClick={() => void cancel(run)}>제안 요청 취소</button>}
     {!result && !working && <p className="subtle">선택한 자료로 첫 제안을 만들 수 있습니다.</p>}
     {result?.result?.fields && <>

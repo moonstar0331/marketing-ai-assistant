@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { localApi } from './api';
 import { CampaignDetail, Campaigns, NewCampaign } from './campaigns';
 import { GPTWorkspace } from './gpt-workspace';
 import { Logo } from './logo';
+import { AlertModal, ModalProvider } from './modal';
 import { SettingsPage } from './settings-page';
 import { applyTheme, initialTheme, useTheme } from './theme';
 import { WorkspaceHome } from './workspace-home';
@@ -43,12 +44,12 @@ function App() {
   const csrf = screen.state === 'ready' ? screen.csrfToken : '';
   const request = useMemo(() => localApi(csrf), [csrf]);
 
-  const refresh = () => {
+  const refresh = useCallback(() => {
     setScreen({ state: 'loading' });
     void loadScreen().then(setScreen).catch(() => setScreen({ state: 'error' }));
-  };
+  }, []);
 
-  useEffect(refresh, []);
+  useEffect(refresh, [refresh]);
 
   return (
     <>
@@ -72,7 +73,10 @@ function App() {
           <h1>교재 마케팅 작업실</h1>
           {screen.state === 'loading' && <p role="status">연결을 확인하고 있습니다.</p>}
           {screen.state === 'disconnected' && <p role="status">브라우저 연결이 만료되었습니다. 앱을 실행해 열린 새 탭에서 작업을 이어가세요.</p>}
-          {screen.state === 'error' && <p role="alert">작업실에 연결할 수 없습니다. <button onClick={refresh}>다시 확인</button></p>}
+          {screen.state === 'error' && <>
+            <AlertModal title="연결 오류" message="작업실에 연결할 수 없습니다." confirmLabel="다시 확인" onConfirm={refresh} />
+            <button className="spaced" onClick={refresh}>다시 확인</button>
+          </>}
         </>}
         {screen.state === 'ready' && <>
           {campaign && (campaignId === 'new' ? <NewCampaign request={request} />
@@ -86,4 +90,4 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(<ModalProvider><App /></ModalProvider>);

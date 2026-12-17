@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AlertModal } from './modal';
 import { campaignApi, errorMessage, jsonRequest, type RequestApi } from './api';
 
 type Permission = { allowed: boolean; available?: boolean; sha?: string; text?: string };
@@ -43,6 +44,6 @@ export function ExternalPermission({ campaignId, request, kind, revisionId, labe
       </button>
     </>}
     {permission?.available === false && <p className="subtle">메모를 먼저 저장해 주세요.</p>}
-    {error && <p role="alert">{error}</p>}
+    <AlertModal message={error} />
   </details>;
 }

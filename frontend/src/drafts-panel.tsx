@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertModal } from './modal';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import { draftStates, evidenceLink, type ContentIndex, type DraftDetail, type DraftState, type GenerationOptions, type Revision } from './editorial-types';
 import { AdContextCard } from './ad-context';
@@ -52,7 +53,7 @@ export function DraftsPanel({ campaignId, request }: { campaignId: string; reque
   }
 
   if (!index || (linked && (!selected || !options))) return <>
-    <p role={error ? 'alert' : 'status'}>{error || '문구를 불러오는 중입니다.'}</p>
+    {error ? <AlertModal title="문구를 열 수 없습니다" message={error} /> : <p role="status">문구를 불러오는 중입니다.</p>}
     {error && linked && <a href={campaignLink(campaignId, new URLSearchParams({ tab: 'content' }))}>문구 목록으로 돌아가기</a>}
   </>;
   if (selected && options) {
@@ -86,7 +87,7 @@ export function DraftsPanel({ campaignId, request }: { campaignId: string; reque
             }} />
         </li>)}
       </ul>
-      {error && <p className="error-text" role="alert">{error}</p>}
+      <AlertModal message={error} />
     </section>
   );
 }
@@ -253,7 +254,7 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
     {pressRequest && <p className="subtle">유관부서 참고자료를 바탕으로 언론보도 담당자에게 전달할 요청서를 작성합니다.</p>}
     <ViewSwitch label="문구 작업" views={editorViews} current={view} onChange={setView} />
     {status && <p role="status">{status}</p>}
-    {error && <p role="alert">{error}</p>}
+    <AlertModal message={error} />
     {detail.ad_context && <details className="context-disclosure">
       <summary>광고 성과 근거 · {detail.ad_context.label}</summary>
       <AdContextCard campaignId={campaignId} context={detail.ad_context} />

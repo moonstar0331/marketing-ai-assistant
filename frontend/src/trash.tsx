@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { errorMessage, type RequestApi } from './api';
+import { AlertModal, useConfirmDialog } from './modal';
 
 type TrashItem = { kind: 'campaign' | 'document' | 'draft'; id: string; title: string; campaign_title: string; deleted_at: string };
 const kinds = { campaign: '캠페인', document: '자료', draft: '문구' };
@@ -16,9 +17,12 @@ export function RemoveButton({ request, url, label, title, description, onRemove
   onRemoved: () => void; onError: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const confirm = useConfirmDialog();
 
   async function remove() {
-    if (!window.confirm(`‘${title}’ 항목을 휴지통으로 이동할까요?${description ? `\n${description}` : ''}\n설정의 휴지통에서 복원할 수 있습니다.`)) return;
+    const accepted = await confirm({ title: '휴지통으로 이동', tone: 'danger', confirmLabel: '휴지통으로 이동',
+      message: [`‘${title}’ 항목을 휴지통으로 이동할까요?`, description, '설정의 휴지통에서 복원할 수 있습니다.'].filter(Boolean).join('\n') });
+    if (!accepted) return;
     setBusy(true);
     onError('');
     try {
@@ -61,7 +65,7 @@ export function TrashPanel({ request }: { request: RequestApi }) {
 
   return <section aria-labelledby="trash-title">
     <h2 id="trash-title">휴지통</h2>
-    {error && <p className="error-text" role="alert">{error}</p>}
+    <AlertModal message={error} />
     {message && <p role="status">{message}</p>}
     {!items && !error && <p role="status">휴지통을 불러오는 중입니다.</p>}
     {items?.length === 0 && <p>휴지통이 비어 있습니다.</p>}

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertModal, useConfirmDialog } from './modal';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, localResponse, type Campaign, type RequestApi } from './api';
 import { ChatGPTImport } from './chatgpt-import';
 import { evidenceLink, type ContentIndex, type GenerationOptions } from './editorial-types';
@@ -57,7 +58,8 @@ export function GPTWorkspace({ request, csrf }: { request: RequestApi; csrf: str
   const [id, setId] = useState(parameters.get('thread'));
   const [newConversation, setNewConversation] = useState(0);
   const [error, setError] = useState('');
-  const [showDelete, setShowDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const confirm = useConfirmDialog();
 
   const refresh = () => request<Thread[]>(THREADS).then(setThreads);
   useEffect(() => {
@@ -72,7 +74,6 @@ export function GPTWorkspace({ request, csrf }: { request: RequestApi; csrf: str
 
   function openThread(next: string | null) {
     setId(next);
-    setShowDelete(false);
     setError('');
     window.history.replaceState(null, '', threadLink(next, campaign));
   }
@@ -80,9 +81,24 @@ export function GPTWorkspace({ request, csrf }: { request: RequestApi; csrf: str
   const selected = threads.find(item => item.id === id);
   const targetCampaign = selected?.campaign_id ?? campaign;
 
+  async function deleteThread() {
+    if (!id) return;
+    const accepted = await confirm({ title: '대화 삭제', confirmLabel: '삭제', tone: 'danger',
+      message: '이 대화와 메시지를 PC에서 삭제할까요?' });
+    if (!accepted) return;
+    setDeleting(true);
+    setError('');
+    try {
+      await request(`${THREADS}/${id}`, { method: 'DELETE' });
+      openThread(null);
+      await refresh();
+    } catch (error) { setError(errorMessage(error)); }
+    finally { setDeleting(false); }
+  }
+
   return <>
     <div className="section-heading"><h1>GPT 작업실</h1><a href="https://chatgpt.com/" target="_blank" rel="noreferrer">ChatGPT 열기 ↗</a></div>
-    {error && <p role="alert">{error}</p>}
+    <AlertModal message={error} />
     <div className="chat-layout">
       <aside aria-label="대화 관리" className="form-stack">
         <label>캠페인<select value={campaign} onChange={event => {
@@ -103,13 +119,8 @@ export function GPTWorkspace({ request, csrf }: { request: RequestApi; csrf: str
             <button type="button" className="ghost" aria-current={id === item.id ? 'true' : undefined} key={item.id}
               onClick={() => openThread(item.id)}>{item.title}</button>)}
         </div>
-        {id && (showDelete ? <div className="form-stack"><p>이 대화와 메시지를 PC에서 삭제할까요?</p>
-          <div className="actions"><button type="button" className="ghost" onClick={() => setShowDelete(false)}>취소</button>
-            <button type="button" className="remove-button" title="PC에서 대화 삭제" aria-label="PC에서 대화 삭제" onClick={async () => {
-              try { await request(`${THREADS}/${id}`, { method: 'DELETE' }); openThread(null); await refresh(); }
-              catch (error) { setError(errorMessage(error)); }
-            }}><TrashIcon /></button></div></div> :
-          <button type="button" className="remove-button" title="대화 삭제" aria-label="대화 삭제" onClick={() => setShowDelete(true)}><TrashIcon /></button>)}
+        {id && <button type="button" className="remove-button" title="대화 삭제" aria-label="대화 삭제"
+          disabled={deleting} onClick={() => void deleteThread()}><TrashIcon /></button>}
         <ChatGPTImport request={request} campaignId={campaign} onImport={async result => { await refresh(); openThread(result); }} />
         {targetCampaign && <ChatGPTLinks campaignId={targetCampaign} request={request} key={targetCampaign} />}
       </aside>
@@ -301,7 +312,7 @@ function ConversationPane({ id, campaign, request, csrf, onChange }: {
       <div className="actions"><button type="button" disabled={pending} onClick={() => void send()}>동의하고 GPT에 전송</button>
         <button type="button" className="ghost" disabled={pending} onClick={() => setPreview(undefined)}>미리보기 닫기</button></div>
     </section>}
-    {error && <p role="alert">{error}</p>}
+    <AlertModal message={error} />
   </section>;
 }
 
@@ -333,7 +344,7 @@ function ChatGPTLinks({ campaignId, request }: { campaignId: string; request: Re
       <label>ChatGPT 주소<input name="url" type="url" maxLength={2000} required /></label>
       <button>링크 저장</button>
     </form>
-    {error && <p role="alert">{error}</p>}
+    <AlertModal message={error} />
   </details>;
 }
 
@@ -375,6 +386,6 @@ function SaveAnswer({ threadId, message, campaignId, request, close }: {
     </select></label>}
     <div className="actions"><button disabled={!selected || busy}>답변 추가 후 편집</button>
       <button type="button" className="ghost" onClick={close} disabled={busy}>닫기</button></div>
-    {error && <p role="alert">{error}</p>}
+    <AlertModal message={error} />
   </form>;
 }

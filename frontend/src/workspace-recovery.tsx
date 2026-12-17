@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AlertModal } from './modal';
 import { errorMessage, type RequestApi } from './api';
 
 type RecoveryStatus = {
@@ -54,9 +55,9 @@ export function WorkspaceRecovery({ request, directory }: { request: RequestApi;
   const tooLarge = archive && status && archive.size > status.archiveLimit;
   return <div className="form-stack">
     <div><a className="button primary" href="/api/workspace/backup" download>작업 데이터 백업 내려받기</a></div>
-    {status?.lastRestore && !status.pending && <p role={status.lastRestore.state === 'failed' ? 'alert' : 'status'}>
-      {status.lastRestore.state === 'restored' ? '백업에서 작업 데이터를 복원했습니다.' : '복원을 적용하지 못했습니다. 기존 작업 데이터를 사용하고 있습니다.'}
-    </p>}
+    {status?.lastRestore && !status.pending && (status.lastRestore.state === 'failed'
+      ? <AlertModal title="백업 복원 실패" message="복원을 적용하지 못했습니다. 기존 작업 데이터를 사용하고 있습니다." />
+      : <p role="status">백업에서 작업 데이터를 복원했습니다.</p>)}
     {status?.pending ? <div>
       <p role="status">복원 대기 중입니다. 앱을 종료하고 다시 실행하면 백업의 작업 데이터로 바뀝니다.</p>
       <button disabled={busy} onClick={() => void changeRestore()}>복원 예약 취소</button>
@@ -74,7 +75,7 @@ export function WorkspaceRecovery({ request, directory }: { request: RequestApi;
         <input type="checkbox" checked={accepted} disabled={busy} onChange={event => setAccepted(event.target.checked)} />
         재시작할 때 작업 데이터를 교체하는 데 동의합니다.
       </label>}
-      {tooLarge && <p role="alert">백업 파일은 최대 8GB입니다.</p>}
+      {tooLarge && <AlertModal title="백업 파일 크기 초과" message="백업 파일은 최대 8GB입니다. 다른 ZIP 파일을 선택해 주세요." />}
       <button type="button" disabled={!archive || !accepted || busy || Boolean(tooLarge)}
         onClick={() => archive && void changeRestore(archive)}>백업 확인하고 복원 예약</button>
     </details>}
@@ -86,6 +87,6 @@ export function WorkspaceRecovery({ request, directory }: { request: RequestApi;
     </details>}
     {busy && <p role="status">백업을 처리하고 있습니다.</p>}
     {message && <p role="status">{message}</p>}
-    {error && <p role="alert">{error}</p>}
+    <AlertModal message={error} />
   </div>;
 }

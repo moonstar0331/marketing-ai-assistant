@@ -1,4 +1,5 @@
 import { useState, type ChangeEvent } from 'react';
+import { AlertModal } from './modal';
 import { campaignApi, errorMessage, jsonRequest, type RequestApi } from './api';
 import type { AdOptions, AdPreview, AdSource, ImportResult, Mapping, PreviewRow, RowStatus } from './ads-types';
 
@@ -110,7 +111,7 @@ export function AdImport({ campaignId, request, samples, onImported, onViewResul
             <option value="">샘플 선택</option>{samples.map(item => <option key={item.name} value={item.name}>{item.name} — {item.label}</option>)}
           </select></label>}
       </div>
-      {error && <p role="alert" className="error-text">{error}</p>}
+      <AlertModal message={error} />
       {result && <>
         <p role="status">{result.repeated ? '이미 처리된 확정 요청입니다 — ' : '가져오기를 확정했습니다 — '}추가 {result.counts.add} · 수정 {result.counts.update} · 중복 {result.counts.duplicate} · 충돌 {result.counts.conflict} · 오류 {result.counts.error}.</p>
         <button type="button" onClick={onViewResults}>등록한 성과 보기</button>
@@ -124,7 +125,10 @@ export function AdImport({ campaignId, request, samples, onImported, onViewResul
           {preview.period && ` · 기간 ${preview.period.start} ~ ${preview.period.end}`} · 읽은 행 {preview.total}
         </p>
         {preview.file.known_import && <p role="status">이 파일(해시 동일)은 {preview.file.known_import.created_at.slice(0, 10)}에 이미 가져온 적이 있습니다. 아래 건수는 현재 등록된 데이터와 비교한 결과입니다.</p>}
-        {preview.file.truncated && <p role="alert" className="error-text">행이 너무 많아 일부만 읽었습니다. 파일을 나누어 주세요.</p>}
+        <AlertModal title="광고 파일 확인" message={[
+          ...(preview.file.truncated ? ['행이 너무 많아 일부만 읽었습니다. 파일을 나누어 주세요.'] : []),
+          ...preview.problems,
+        ].join('\n')} />
         {preview.file.format === 'xlsx' && <label className="sheet-picker">시트<select disabled={busy} value={preview.file.sheet ?? ''} onChange={event => reread({ sheet: event.target.value })}>
           {preview.file.sheets.map(name => <option key={name}>{name}</option>)}</select></label>}
 
@@ -132,7 +136,6 @@ export function AdImport({ campaignId, request, samples, onImported, onViewResul
           <span key={status} className={`chip chip-${status}`}>{statusNames[status]} <b>{preview.counts[status]}</b></span>)}</p>
         <p className="subtle">누락값 — {(Object.keys(metricNames) as (keyof typeof metricNames)[]).map(key => `${metricNames[key]} ${preview.missing[key]}행`).join(' · ')}</p>
         {preview.new_overlaps > 0 && <p role="status" className="error-text">이미 등록된 자료와 겹치는 기간이 {preview.new_overlaps}곳 있습니다. 가져온 뒤 성과 보기에서 집계 기준을 선택하세요.</p>}
-        {preview.problems.map(problem => <p key={problem} role="alert" className="error-text">{problem}</p>)}
         <details className="import-options" open={preview.problems.length > 0 || stale ? true : undefined}>
           <summary>열 매핑과 가져오기 설정</summary>
           <fieldset className="form-stack selection-list" disabled={busy}>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { AlertModal } from './modal';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import type { Analysis, Group, Weekly, Window } from './ads-types';
 import { MetricsHead, ratioNames, statusNames, SummaryCells, unavailableReasons } from './ads-metrics';
@@ -149,7 +150,7 @@ export function AdAnalysis({ campaignId, request, refresh }: { campaignId: strin
           <label>비교 종료<input type="date" value={dates.compare_end} onChange={event => changeDate('compare_end', event.target.value)} /></label>
           <button className="primary align-end" disabled={!dates.start || !dates.end || Boolean(dates.compare_start) !== Boolean(dates.compare_end)} onClick={runCustom}>비교 보기</button>
         </div>}
-      {(overviewError || currentReport?.error || error) && <p role="alert" className="error-text">{overviewError || currentReport?.error || error}</p>}
+      <AlertModal title="광고 성과 조회 오류" message={overviewError || currentReport?.error || error || ''} />
       {reportUrl && !currentReport && <p role="status">광고 성과를 불러오는 중입니다.</p>}
       {report && 'empty' in report && !report.empty && <>
         <Report title="주간 요약 — 전체" report={report.overall} />

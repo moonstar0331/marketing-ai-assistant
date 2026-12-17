@@ -147,6 +147,29 @@ button[aria-pressed="true"] { color: var(--on-accent); background: var(--accent)
 button:disabled { opacity: .5; cursor: not-allowed; }
 .ghost { color: var(--ink-soft); border-color: var(--line); }
 
+body:has(.app-modal[open]) { overflow: hidden; }
+.app-modal {
+  width: min(100% - 2rem, 29rem);
+  max-height: calc(100% - 2rem);
+  padding: 0;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 14px 48px rgb(0 0 0 / .25);
+  overflow-wrap: anywhere;
+}
+.app-modal::backdrop { background: rgb(8 21 24 / .56); }
+.app-modal-content { padding: clamp(1rem, 5vw, 1.5rem); }
+.app-modal-content h2 { font-size: 1.22rem; }
+.app-modal-content p { max-height: 55vh; overflow-y: auto; margin-block: .65rem 0; }
+.app-modal-content > a { display: inline-block; margin-top: .65rem; }
+.app-modal[data-tone="error"] h2, .app-modal[data-tone="danger"] h2 { color: var(--bad); }
+.app-modal-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; margin-top: 1.2rem; }
+.app-modal-actions button { min-height: 2.75rem; }
+button.modal-danger { color: #fff; background: #b8332e; border-color: #b8332e; }
+button.modal-danger:hover:not(:disabled) { color: #fff; background: #982721; border-color: #982721; }
+
 label { display: grid; gap: .3rem; font-weight: 650; font-size: .92rem; }
 input, select, textarea { width: 100%; padding: .55rem .7rem; border: 1px solid var(--line-strong); border-radius: .5rem; color: inherit; background: var(--card); font: inherit; font-weight: 400; }
 input:hover, select:hover, textarea:hover { border-color: var(--accent); }
@@ -176,7 +199,7 @@ details { margin-top: .6rem; }
 details[open] > summary { margin-bottom: .6rem; }
 
 /* status messages become callouts so they cannot be missed */
-p[role="status"]:not(.model-pill), p[role="alert"] {
+p[role="status"]:not(.model-pill) {
   padding: .6rem .9rem;
   margin: .75rem 0;
   border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
@@ -184,7 +207,7 @@ p[role="status"]:not(.model-pill), p[role="alert"] {
   border-radius: .5rem;
   background: var(--accent-wash);
 }
-p[role="alert"], p.error-text[role="status"] { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); border-left-color: var(--bad); background: var(--bad-wash); color: var(--bad); }
+p.error-text[role="status"] { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); border-left-color: var(--bad); background: var(--bad-wash); color: var(--bad); }
 .subtle, small { color: var(--ink-soft); }
 small { font-size: .82rem; }
 .error-text { color: var(--bad); }

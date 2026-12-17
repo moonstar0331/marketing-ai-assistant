@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AlertModal } from './modal';
 import { errorMessage, type RequestApi } from './api';
 import { ExternalSettings } from './external-settings';
 import { TrashPanel } from './trash';
@@ -53,7 +54,7 @@ export function SettingsPage({ request }: { request: RequestApi }) {
         <div className="actions">
           <button disabled={loading} onClick={() => void refresh()}>{loading ? '연결 확인 중' : '연결 상태 확인'}</button>
         </div>
-        {error && <p role="alert">{error}</p>}
+        <AlertModal message={error} />
         {status && <details className="setting-details">
           <summary>모델 정보</summary>
           <ul>{status.ollama.models.map((model, index) => (

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AlertModal } from './modal';
 import { campaignLink, errorMessage, type Campaign, type RequestApi } from './api';
 import { draftStates } from './editorial-types';
 import { HomeCalendar, localDate, type WorkDate } from './home-calendar';
@@ -72,7 +73,7 @@ export function WorkspaceHome({ request }: { request: RequestApi }) {
         <a className={resume ? 'button' : 'button primary'} href="/campaigns/new">새 캠페인</a>
       </div>}
     </div>
-    {error && <p className="error-text" role="alert">{error}</p>}
+    <AlertModal message={error} />
     {!workspace && !error && <p role="status">작업을 불러오는 중입니다.</p>}
     {workspace && workspace.campaigns.length === 0 && <section className="home-start" aria-labelledby="home-start-title">
       <h2 id="home-start-title">교재 마케팅 작업 시작하기</h2>

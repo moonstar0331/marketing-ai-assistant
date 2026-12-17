@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { AlertModal } from './modal';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import { evidenceLink, type ContentIndex, type Fact } from './editorial-types';
 import { GenerationPanel } from './generation-panel';
@@ -45,7 +46,7 @@ export function FactsPanel({ campaignId, request }: { campaignId: string; reques
       {!!facts.length && facts.every(item => item.candidates.length === 0) &&
         <p>확인할 사실이 아직 없습니다. <a href={campaignLink(campaignId)}>교재 자료</a>에서 근거로 쓸 자료를 선택하세요.</p>}
       {saved && <p role="status">{saved}</p>}
-      {error && <p className="error-text" role="alert">{error}</p>}
+      <AlertModal message={error} />
       <div className="fact-list">
         {facts.map(fact => <details key={fact.field} className="fact-row" open={firstField === fact.field ? true : undefined}>
           <summary>{fact.label} · {statusLabels[fact.state]}{fact.confirmed && ` · ${fact.confirmed.value}${fact.confirmed.unit}`}</summary>

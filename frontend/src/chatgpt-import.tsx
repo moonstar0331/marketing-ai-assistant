@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { AlertModal } from './modal';
 import { errorMessage, jsonRequest, type RequestApi } from './api';
 
 type ImportedMessage = { role: 'user' | 'assistant'; content: string };
@@ -146,6 +147,6 @@ export function ChatGPTImport({ request, campaignId, onImport }: {
     </div>}
     {busy && <p role="status">대화를 처리하고 있습니다.</p>}
     {status && <p role="status">{status}</p>}
-    {error && <p role="alert">{error}</p>}
+    <AlertModal message={error} />
   </details>;
 }

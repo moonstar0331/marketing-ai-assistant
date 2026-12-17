@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { AlertModal } from './modal';
 import { campaignApi, campaignLink, errorMessage, type DocumentSummary, type IndexStatus, type RequestApi } from './api';
 import { sourceLabel, type Locator } from './source-viewer';
 
@@ -58,7 +59,7 @@ export function SearchPanel({ campaignId, request }: { campaignId: string; reque
           <button disabled={loading}>검색</button>
         </div>
       </form>
-      {error && <p role="alert" className="error-text">{error}</p>}
+      <AlertModal message={error} />
       {loading && <p role="status">근거를 찾고 있습니다.</p>}
       {results?.mode === 'keywords_fallback' && <p role="status">의미 검색을 사용할 수 없어 현재 키워드 결과를 표시합니다.</p>}
       {results && !results.hits.length && <p>해당 범위에서 찾은 근거가 없습니다.</p>}

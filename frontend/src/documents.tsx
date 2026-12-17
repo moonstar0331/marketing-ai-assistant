@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertModal } from './modal';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type DocumentSummary, type IndexStatus, type RequestApi, type Version } from './api';
 import { CampaignSummary, type CampaignOverview } from './campaign-workflow';
 import { SourceViewer } from './source-viewer';
@@ -124,7 +125,7 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
 
   return (
     <>
-      {error && <p role="alert" className="error-text">{error}</p>}
+      <AlertModal message={error} />
       <div className="workflow-documents">
         <section aria-labelledby="import-title">
           <h2 id="import-title">자료 등록</h2>

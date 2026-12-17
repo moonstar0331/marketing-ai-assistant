@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { AlertModal } from './modal';
 import { campaignApi, errorMessage, jsonRequest, type RequestApi, type Version } from './api';
 import { ExternalPermission } from './external-permission';
 
@@ -126,7 +127,7 @@ export function SourceViewer({ campaignId, version, request, onCorrection }: {
         </select></label>}
         {unitInfo?.error_code && <p role="status">{errors[unitInfo.error_code] ?? '추출에 실패했습니다.'}</p>}
       </div>
-      {error && <p role="alert" className="error-text">{error}</p>}
+      <AlertModal message={error} />
       {message && <p role="status">{message}</p>}
       <div className={showImage ? 'preview-grid' : 'text-source-grid'}>
         {showImage && <div className="page-preview">

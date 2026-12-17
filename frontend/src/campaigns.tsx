@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { AlertModal } from './modal';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type Campaign, type RequestApi } from './api';
 import { AdsPanel } from './ads-panel';
 import { CampaignProposals } from './campaign-workflow';
@@ -43,7 +44,7 @@ export function Campaigns({ request }: { request: RequestApi }) {
         {campaigns.length > 0 && <input className="list-search" type="search" aria-label="캠페인 검색" placeholder="캠페인명, 교재명, 판본 검색"
           value={query} onChange={event => setQuery(event.target.value)} />}
       </div>
-      {error && <p role="alert">{error}</p>}
+      <AlertModal message={error} />
       {removed && <p role="status">캠페인을 휴지통으로 이동했습니다. <a href="/settings#trash-title">휴지통 열기</a></p>}
       {loading && <p role="status">캠페인을 불러오는 중입니다.</p>}
       {!loading && !error && !found.length && <p className="subtle">{term ? '검색어와 맞는 캠페인이 없습니다.' : '등록된 캠페인이 없습니다.'}</p>}
@@ -105,7 +106,7 @@ export function NewCampaign({ request }: { request: RequestApi }) {
           </div>
           <label className="spaced">메모<textarea name="notes" rows={3} maxLength={5000} /></label>
         </details>
-        {error && <p role="alert">{error}</p>}
+        <AlertModal message={error} />
         <div className="actions">
           <button className="primary" disabled={saving}>캠페인 만들기</button>
           <a className="button ghost" href="/campaigns">취소</a>
@@ -145,7 +146,10 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
     } catch (error) { setError(errorMessage(error)); }
   }
 
-  if (!campaign) return <p role={error ? 'alert' : 'status'}>{error || '캠페인을 불러오는 중입니다.'}</p>;
+  if (!campaign) return error ? <>
+    <AlertModal title="캠페인을 열 수 없습니다" message={error} />
+    <a href="/campaigns">캠페인 목록으로 돌아가기</a>
+  </> : <p role="status">캠페인을 불러오는 중입니다.</p>;
   return (
     <div className="campaign-workspace">
       <a className="back-link" href="/campaigns">← 캠페인 목록</a>
@@ -174,7 +178,7 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
         {campaign.notes && <ExternalPermission key={campaign.notes} campaignId={id} request={request} kind="memo" label="저장한 메모" />}
       </section>
       {message && <p role="status">{message}</p>}
-      {error && <p role="alert">{error}</p>}
+      <AlertModal message={error} />
       <div className="workspace-menu">
         <nav className="workflow-nav" aria-label="캠페인 단계">
           {steps.map(item => <a key={item.key} href={link(item.key)} aria-current={stage === item.key ? 'step' : undefined}>{item.label}</a>)}

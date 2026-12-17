@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AlertModal } from './modal';
 import { campaignApi, errorMessage, type RequestApi } from './api';
 import { AdAnalysis } from './ads-analysis';
 import { AdImport } from './ads-import';
@@ -37,7 +38,7 @@ export function AdsPanel({ campaignId, request }: { campaignId: string; request:
   if (loading) return <p role="status">광고 성과를 불러오는 중입니다.</p>;
   return <>
     <ViewSwitch label="광고 성과 메뉴" views={adViews} current={view} onChange={setSelection} />
-    {error && <p role="alert">{error}</p>}
+    <AlertModal message={error} />
     <div className="task-panel" hidden={view !== 'import'}>
       <AdImport campaignId={campaignId} request={request} samples={samples} onImported={() => {
         setSelection('import');
