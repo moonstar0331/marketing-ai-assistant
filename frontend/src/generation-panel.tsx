@@ -1,8 +1,9 @@
-import { Fragment, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import { evidenceLink, type ContentIndex, type DraftDetail, type GenerationOptions, type GenerationProvider, type GenerationRun } from './editorial-types';
 import { sourceLabel } from './source-viewer';
 import { CHATGPT_USAGE } from './external-settings';
+import { ExternalPermission } from './external-permission';
 
 const statuses = { preview: '입력 확인', queued: '대기 중', running: '모델 처리 중', succeeded: '생성 완료', failed: '실패', cancelled: '취소됨' };
 
@@ -47,9 +48,16 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
     return () => { alive = false; };
   }, [linkedId, path, request, suggested]);
 
-  useEffect(() => {
+  const refreshOptions = useCallback(() => {
     void request<GenerationOptions>(`${path}/options`).then(setOptions).catch(error => setError(errorMessage(error)));
-  }, [path, request, refreshKey]);
+  }, [path, request]);
+  useEffect(refreshOptions, [refreshOptions, refreshKey]);
+  useEffect(() => {
+    if (provider !== 'openai') return;
+    refreshOptions();
+    window.addEventListener('focus', refreshOptions);
+    return () => window.removeEventListener('focus', refreshOptions);
+  }, [provider, refreshOptions]);
 
   useEffect(() => {
     let alive = true;
@@ -114,11 +122,15 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
 
   const external = provider === 'openai';
   const pressRequest = draft?.channel === 'press_request';
-  const recommended = new Set(pressRequest && !external ? options?.press_source_ids : []);
+  const recommended = new Set(pressRequest ? (external ? options?.external_press_source_ids : options?.press_source_ids) : []);
+  const localRecommended = new Set(pressRequest ? options?.press_source_ids : []);
   const approved = new Set(options?.external_source_ids);
   const facts = options?.facts.filter(fact => fact.confirmed && (!external || approved.has(fact.confirmed.source.revision_id))) ?? [];
   const sources = options?.sources.filter(item => !external || approved.has(item.revision_id)) ?? [];
   if (pressRequest) sources.sort((first, second) => Number(recommended.has(second.revision_id)) - Number(recommended.has(first.revision_id)));
+  const restricted = external ? options?.sources.filter(item => !approved.has(item.revision_id)) ?? [] : [];
+  const restrictedRecommendations = restricted.filter(item => localRecommended.has(item.revision_id));
+  const permissionChoices = restrictedRecommendations.length ? restrictedRecommendations : restricted.slice(0, 5);
   const related = content.drafts.filter(item => item.id !== draftId && (!external || item.external_allowed));
   const externalPreview = run?.provider === 'openai' && run.status === 'preview';
   return <section className="spaced-section" aria-labelledby={draft ? 'generation-title' : 'follow-up-title'}>
@@ -139,7 +151,7 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
       </select></label>
       {external && options?.external.chatgpt.active && <p className="subtle">ChatGPT 플랜 사용 · <a href={CHATGPT_USAGE}
         target="_blank" rel="noreferrer">사용량 관리</a></p>}
-      {external && <p className="subtle">전송을 허용한 자료만 아래에 표시합니다. 미리보기에서 질문과 발췌, 참고 문구를 확인한 뒤 전송할 수 있습니다.</p>}
+      {external && <p className="subtle">GPT에 사용할 발췌는 전송 허용 후 선택할 수 있습니다. 미리보기에서 실제로 보낼 내용을 확인하세요.</p>}
       {continuation && <div className="actions"><span>이전 질문과 답변을 함께 사용합니다.</span>
         <button type="button" className="ghost" onClick={() => setContinuation(undefined)}>이전 대화 빼기</button>
       </div>}
@@ -155,20 +167,32 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
       <fieldset className="selection-list"><legend>사용할 확인 사실</legend>
         {facts.length ? facts.map(item => <label className="check" key={item.confirmed!.id}>
           <input type="checkbox" name="facts" value={item.confirmed!.id} defaultChecked={!external && !pressRequest && !continuation} />{item.label} · {item.confirmed!.value}{item.confirmed!.unit}
-        </label>) : <p className="subtle">사실표에서 확인한 항목이 여기에 표시됩니다.</p>}
+        </label>) : <p className="subtle">{external ? '사실표에서 확인했고 원문 발췌의 GPT 전송을 허용한 항목이 여기에 표시됩니다.' : '사실표에서 확인한 항목이 여기에 표시됩니다.'}</p>}
       </fieldset>
-      <details><summary>{pressRequest ? `원문 발췌 선택${recommended.size ? ` · 추천 ${recommended.size}개` : ''}` : '추가 원문 발췌 선택'}</summary><fieldset className="selection-list">
+      <details open={external || undefined}><summary>{pressRequest || external ? `원문 발췌 선택${recommended.size ? ` · 추천 ${recommended.size}개` : ''}` : '추가 원문 발췌 선택'}</summary><fieldset className="selection-list">
         {sources.map(item => <label key={item.revision_id} className="check">
-          <input type="checkbox" name="sources" value={item.revision_id} defaultChecked={recommended.has(item.revision_id)} />
-          {item.filename} · {sourceLabel(item.locator)} · {item.text.slice(0, 110)}
+          <input type="checkbox" name="sources" value={item.revision_id} defaultChecked={!external && recommended.has(item.revision_id)} />
+          <span>{recommended.has(item.revision_id) && <strong>추천 · </strong>}{item.filename} · {sourceLabel(item.locator)} · {item.text.slice(0, 110)}</span>
         </label>)}
-        {sources.length === 0 && <p>{external ? '교재 자료에서 사용할 발췌를 열고 GPT 전송 권한을 확인하세요.' : '교재 자료에서 검색 승인한 원문이 표시됩니다.'}</p>}
+        {sources.length === 0 && <p>{external ? 'GPT 전송을 허용한 발췌가 아직 없습니다.' : '교재 자료에서 검색 승인한 원문이 표시됩니다.'}</p>}
       </fieldset></details>
+      {external && restricted.length > 0 && <details open={sources.length === 0 || undefined}>
+        <summary>{restrictedRecommendations.length ? '추천 발췌의 GPT 전송 권한' : '발췌의 GPT 전송 권한'}</summary>
+        <p className="subtle">보낼 수 있는 발췌만 하나씩 허용하세요. 허용한 발췌는 위 목록에서 직접 선택할 수 있습니다.</p>
+        {permissionChoices.map(item => <div key={item.revision_id} className="evidence-choice">
+          <a href={evidenceLink(item)} target="_blank" rel="noreferrer">{item.filename} · {sourceLabel(item.locator)}</a>
+          <p className="preserve">{item.text.slice(0, 260)}</p>
+          <ExternalPermission campaignId={campaignId} request={request} kind="source" revisionId={item.revision_id}
+            label="이 발췌의" onChange={refreshOptions} />
+        </div>)}
+        <p><a href={campaignLink(campaignId)} target="_blank" rel="noreferrer">교재 자료에서 다른 발췌 열기</a></p>
+      </details>}
+      {external && options?.sources.length === 0 && !pressRequest && <p><a href={campaignLink(campaignId)}>교재 자료</a>에서 원문을 등록하고 <strong>근거로 사용</strong>을 누르세요.</p>}
       {external && options?.external_memo_allowed && <label className="check">
         <input type="checkbox" name="external_memo" /> 전송을 허용한 캠페인 메모 포함
       </label>}
       </Fragment>
-      <button disabled={busy || pending || !options || (pressRequest && sources.length === 0)}>모델 입력 미리보기</button>
+      <button disabled={busy || pending || !options || ((pressRequest || external) && sources.length === 0)}>모델 입력 미리보기</button>
     </form>
     {error && <p className="error-text" role="alert">{error}</p>}
     {(runs.length > 1 || (linkedRun && runs.length > 0)) && <label className="spaced">요청 기록<select value={run?.id ?? ''} onChange={event => {

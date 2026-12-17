@@ -134,6 +134,20 @@ class ExternalGptTests(unittest.TestCase):
         self.preview(path, draft, candidate, code=409)  # excerpts behind the confirmed fact are not allowed yet
         self.assertEqual(self.sent, [])
 
+    def test_press_recommendations_for_gpt_use_only_the_approved_source_pool(self):
+        path, _, _ = self.demo()
+        options = self.client.get(path + "/generation/options").json()
+        self.assertGreaterEqual(len(options["press_source_ids"]), 2)
+        self.assertEqual(options["external_press_source_ids"], [])
+        source = options["press_source_ids"][-1]
+        self.write("PUT", path + f"/gpt/source/{source}", {"allowed": True})
+        options = self.client.get(path + "/generation/options").json()
+        self.assertEqual(options["external_press_source_ids"], [source])
+        self.assertEqual(options["external_source_ids"], [source])
+        self.assertEqual(self.sent, [])
+        self.write("PUT", path + f"/gpt/source/{source}", {"allowed": False})
+        self.assertEqual(self.client.get(path + "/generation/options").json()["external_press_source_ids"], [])
+
     def test_confirmed_payload_is_sent_once_with_store_disabled_and_result_is_validated(self):
         path, draft, candidate = self.demo()
         self.enable()

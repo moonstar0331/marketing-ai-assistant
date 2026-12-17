@@ -39,7 +39,7 @@ export type Template = { name: string; fields: Record<string, string>; limits: R
 export type Reusable = { id: number; title: string; channel: string; campaign_id: string; draft_id: string; fields: Record<string, string> };
 export type ContentIndex = { drafts: DraftItem[]; templates: Record<string, Template>; template_version: number; is_demo: boolean; reusable: Reusable[] };
 export type GenerationOptions = { facts: Fact[]; sources: Evidence[]; external: ExternalStatus;
-  external_source_ids: number[]; external_memo_allowed: boolean; press_source_ids: number[] };
+  external_source_ids: number[]; external_memo_allowed: boolean; press_source_ids: number[]; external_press_source_ids: number[] };
 export type GenerationProvider = 'local' | 'demo' | 'openai';
 export type GenerationRun = {
   id: string; draft_id: string | null; base_revision_id: number | null; purpose: 'draft' | 'question'; model: string;

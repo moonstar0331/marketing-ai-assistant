@@ -3,8 +3,8 @@ import { campaignApi, errorMessage, jsonRequest, type RequestApi } from './api';
 
 type Permission = { allowed: boolean; available?: boolean; sha?: string; text?: string };
 
-export function ExternalPermission({ campaignId, request, kind, revisionId, label }: {
-  campaignId: string; request: RequestApi; kind: 'source' | 'draft' | 'memo'; revisionId?: number; label: string;
+export function ExternalPermission({ campaignId, request, kind, revisionId, label, onChange }: {
+  campaignId: string; request: RequestApi; kind: 'source' | 'draft' | 'memo'; revisionId?: number; label: string; onChange?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [permission, setPermission] = useState<Permission>();
@@ -25,6 +25,7 @@ export function ExternalPermission({ campaignId, request, kind, revisionId, labe
     setError('');
     try {
       setPermission(await request<Permission>(path, jsonRequest('PUT', { allowed, sha: permission?.sha })));
+      onChange?.();
     } catch (failure) {
       setError(errorMessage(failure));
     } finally {

@@ -178,9 +178,11 @@ class Generation:
                    WHERE r.external_allowed = 1 AND d.campaign_id = ?""", (campaign_id,),
             )}
             memo = self.external.memo(db, campaign_id)
+            external_sources = [item for item in sources if item["revision_id"] in allowed]
             return {"facts": facts, "sources": sources, "press_source_ids": recommended_press_sources(sources),
                     "external": self.external.settings(db),
-                    "external_source_ids": [item["revision_id"] for item in sources if item["revision_id"] in allowed],
+                    "external_source_ids": [item["revision_id"] for item in external_sources],
+                    "external_press_source_ids": recommended_press_sources(external_sources),
                     "external_memo_allowed": memo["allowed"]}
 
     def preview(self, campaign_id, purpose, provider, draft_id, question, candidate_ids, source_ids, related_revision_id,
