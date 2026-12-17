@@ -1,3 +1,4 @@
+import io
 import json
 import tempfile
 import time
@@ -6,6 +7,7 @@ from pathlib import Path
 
 import httpx
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 from app.api.sessions import Sessions
 from app.config import Settings
@@ -150,3 +152,35 @@ class CampaignWorkflowTests(unittest.TestCase):
                                          {"expected_revision_id": run["base_revision_id"]})
                     self.assertEqual(applied["revision"]["fields"]["copy"], banner_copy)
                     self.assertEqual(applied["validation"]["errors"], [])
+
+    def test_press_request_uses_review_paragraphs_checked_in_the_preview(self):
+        workbook = Workbook()
+        workbook.active.append(["항목", "기입란"])
+        workbook.active.append(["도서명", "실전 수학"])
+        workbook.active.append(["출판사 리뷰", "\n\n".join(
+            f"{topic}에 필요한 개념을 바로 찾아볼 수 있도록 단원 앞에 정리표를 배치했다. "
+            "개념을 살펴본 뒤 대표 문항의 풀이 과정을 읽고, 유사 문항으로 같은 풀이 원리를 적용할 수 있도록 했다. "
+            "해설에는 단원별 주요 오답의 근거와 복습할 내용을 함께 담았다."
+            for topic in ("수와 식", "방정식", "함수", "도형", "확률", "통계")
+        )])
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        upload = self.client.post(self.campaign + "/documents", files={"files": ("서지.xlsx", buffer.getvalue())}, headers=self.headers)
+        self.assertLess(upload.status_code, 300, upload.text)
+        overview = self.wait(lambda data: len(data["press_sources"]) == 7, self.workflow + "/overview")
+        source_ids = [item["revision_id"] for item in overview["press_sources"]]
+        self.assertGreater(len(source_ids), len(overview["suggested_source_ids"]))
+        self.write("PUT", "/api/gpt/settings", {"enabled": True, "approved": True})
+        cards = self.write("POST", self.workflow + "/proposals/preview", {
+            "channels": ["press_request"], "provider": "openai", "source_ids": source_ids, "authorize_sources": True,
+        }, 201)
+        run = cards[0]["run"]
+        self.assertEqual([item["revision_id"] for item in run["context"]["sources"]], source_ids)
+        self.assertIn("600~850자", run["external_messages"][0]["content"])
+        self.assertEqual(self.sent, [])
+        self.write("POST", self.workflow + "/proposals/start", {"requests": [
+            {"id": run["id"], "confirmation": run["external_payload_digest"]},
+        ]})
+        cards = self.wait(lambda items: items[0]["run"]["status"] in ("failed", "succeeded"), self.workflow + "/proposals")
+        self.assertEqual(cards[0]["run"]["status"], "failed")
+        self.assertIn("견본 분량에 못 미쳤습니다", cards[0]["run"]["error"])

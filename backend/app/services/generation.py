@@ -20,8 +20,9 @@ from app.services.external_policy import ExternalPolicy, text_digest
 from app.services.facts import Facts, active_evidence
 from app.services.followups import compact, followup_questions
 from app.services.openai_api import OpenAIRequestError
-from app.services.press_requests import (PRESS_FORMAT_GUIDE, copy_paragraphs, recommended_press_sources,
-                                         request_length_notes, unsupported_quote)
+from app.services.press_requests import (PRESS_BODY_MIN, PRESS_BODY_PARAGRAPHS, PRESS_FORMAT_GUIDE, PRESS_SAMPLE_GUIDE,
+                                         detailed_press_sources, press_body_size, press_evidence_size,
+                                         recommended_press_sources, request_length_notes, unsupported_quote)
 
 PROMPT_VERSION = 1
 SYSTEM = (
@@ -120,12 +121,14 @@ def _validate(result: dict, context: dict, purpose: str) -> dict:
     if context.get("press_format"):
         if unsupported_quote(fields, evidence):
             raise Conflict("선택한 원문에서 확인할 수 없는 직접 인용이 있습니다. 발언 원문을 추가하거나 인용 없이 요청해 주세요.")
-        # A short excerpt or incomplete launch material should not trigger invented copy just to meet a target.
-        material = {compact(item["text"], 800) for item in context["sources"] if len(item["text"].strip()) >= 65}
-        if context["press_format"] == "gpt" and len(material) >= 3 and sum(map(len, material)) >= 700:
-            if len(fields["lead"].strip()) < 95 or len(fields["body"].strip()) < 500 or len(copy_paragraphs(fields["body"])) < 3:
-                raise Conflict("요청서가 견본 분량에 못 미쳤습니다. 출간 배경·교재 구성·학습 활용 근거를 골라 다시 요청해 주세요.")
-        result["questions"] = list(dict.fromkeys([*questions, *request_length_notes(fields)]))[:12]
+        body_size, paragraphs = press_body_size(fields["body"])
+        notes = request_length_notes(fields)
+        if context["press_format"] == "gpt" and (body_size < PRESS_BODY_MIN or paragraphs < PRESS_BODY_PARAGRAPHS[0]):
+            if press_evidence_size(context["sources"]) >= 550:
+                raise Conflict(f"본문 {body_size}자·{paragraphs}문단이 견본 분량에 못 미쳤습니다. "
+                               f"본문 {PRESS_BODY_MIN}자 이상, 3문단 이상을 목표로 다시 요청해 주세요.")
+            notes.insert(0, "선택한 발췌에 자세한 설명이 적어 짧은 초안이 만들어졌습니다. 책소개·출판사 리뷰·교재 구성 원문을 골라 다시 요청해 주세요.")
+        result["questions"] = list(dict.fromkeys([*notes, *questions]))[:12]
     return result
 
 
@@ -199,7 +202,7 @@ class Generation:
             return {"facts": facts, "sources": sources, "press_source_ids": recommended_press_sources(sources),
                     "external": self.external.settings(db),
                     "external_source_ids": [item["revision_id"] for item in external_sources],
-                    "external_press_source_ids": recommended_press_sources(external_sources),
+                    "external_press_source_ids": detailed_press_sources(external_sources),
                     "external_memo_allowed": memo["allowed"]}
 
     def preview(self, campaign_id, purpose, provider, draft_id, question, candidate_ids, source_ids, related_revision_id,
@@ -263,6 +266,8 @@ class Generation:
                        "sources": [{**source_map[key], "text": source_map[key]["text"][:excerpt_limit]} for key in references]}
             if press_format:
                 context["press_format"] = press_format
+            if press_format == "gpt":
+                context["press_sample"] = True
             if channel in BANNER_CHANNELS:
                 context["banner_format"] = True
             if workflow:
@@ -325,7 +330,7 @@ class Generation:
                    prompt_version, template_version, context, status, created_at, external_payload_digest)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preview', ?, ?)""",
                 (request_id, campaign_id, draft_id, draft["current_revision_id"] if draft else None, purpose, provider, model,
-                 3 if context.get("banner_format") else 2 if press_format else PROMPT_VERSION,
+                 4 if context.get("press_sample") else 3 if context.get("banner_format") else 2 if press_format else PROMPT_VERSION,
                  TEMPLATE_VERSION if draft else None, json.dumps(context, ensure_ascii=False), now(), digest),
             )
             return self.row(db, campaign_id, request_id)
@@ -452,7 +457,7 @@ class Generation:
     def messages(context):
         system = PRESS_SYSTEM if context["channel"] == PRESS_REQUEST else SYSTEM
         if context.get("press_format"):
-            system += " " + PRESS_FORMAT_GUIDE
+            system += " " + (PRESS_SAMPLE_GUIDE if context.get("press_sample") else PRESS_FORMAT_GUIDE)
             if "closing" not in context["fields"]:
                 system += " 마무리는 현재 작성 필드에서 제외하고 확인 사항만 남기세요."
         if context.get("banner_format"):

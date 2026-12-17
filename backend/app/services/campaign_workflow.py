@@ -8,7 +8,8 @@ from app.db.documents import Conflict
 from app.services.channels import CHANNELS, PRESS_REQUEST
 from app.services.followups import compact
 from app.services.generation import PENDING
-from app.services.press_requests import DETAILS, EXERCISE, TOPICS, recommended_press_sources
+from app.services.press_requests import (DETAILS, EXERCISE, PRESS_SOURCE_LIMIT, TOPICS, detailed_press_sources,
+                                         recommended_press_sources)
 from app.services.search import SOURCE_ROWS, evidence_hit
 
 WORKFLOW_CHANNELS = (PRESS_REQUEST, "press", "banner15", "banner21")
@@ -84,8 +85,12 @@ class CampaignWorkflow:
                 documents.append({"version_id": sources[0]["version_id"], "title": sources[0]["document_title"],
                                   "count": len(sources), "highlights": highlights, "keywords": _key_terms(highlights, 8)})
             candidates = [item for group in zip_longest(*seen) for item in group if item and not item["needs_review"]]
+            by_id = {item["revision_id"]: item for sources in by_document.values() for item in sources}
+            press_sources = [dict(by_id[key], text=compact(by_id[key]["text"], 260))
+                             for key in detailed_press_sources(list(by_id.values()))]
             return {"documents": documents, "keywords": _key_terms(candidates, 12), "source_limit": GUIDED_SOURCE_LIMIT,
                     "suggested_source_ids": [item["revision_id"] for item in candidates[:GUIDED_SOURCE_LIMIT]],
+                    "press_sources": press_sources, "press_source_limit": PRESS_SOURCE_LIMIT,
                     "external": self.generation.external.settings(db), "is_demo": bool(campaign["is_demo"])}
 
     @staticmethod
@@ -116,6 +121,8 @@ class CampaignWorkflow:
             return items
 
     def preview(self, campaign_id, channels, provider, source_ids, authorize_sources):
+        if len(source_ids) > GUIDED_SOURCE_LIMIT and (provider != "openai" or PRESS_REQUEST not in channels):
+            raise Conflict(f"사용할 원문을 {GUIDED_SOURCE_LIMIT}개 이하로 선택해 주세요.")
         with transaction(self.database) as db:
             self._campaign(db, campaign_id)
             sources = {item["revision_id"]: item for item in self._sources(db, campaign_id) if item["revision_id"] in source_ids}

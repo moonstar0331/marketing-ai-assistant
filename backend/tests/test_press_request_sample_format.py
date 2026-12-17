@@ -8,6 +8,7 @@ from app.db.documents import Conflict
 from app.services.channels import CHANNELS, PRESS_REQUEST
 from app.services.drafts import _render_export
 from app.services.generation import Generation, _validate
+from app.services.press_requests import detailed_press_sources
 
 
 class PressRequestSampleFormatTests(unittest.TestCase):
@@ -28,7 +29,7 @@ class PressRequestSampleFormatTests(unittest.TestCase):
         evidence = [{"revision_id": index, "text": text, "locator": {}, "filename": f"테스트 자료 {index}"}
                     for index, text in enumerate(self.fields["body"].split("\n\n"), 1)]
         evidence[0]["text"] += " 가상 자료에는 단원별 안내와 관련 학습 주제가 포함돼 있으며, 표와 지도에 나온 내용이 어떤 교과 개념을 뒷받침하는지 설명한다. " * 5
-        self.context = {"channel": PRESS_REQUEST, "press_format": "gpt", "facts": [], "related": None, "question": "자료로 요청서 작성",
+        self.context = {"channel": PRESS_REQUEST, "press_format": "gpt", "press_sample": True, "facts": [], "related": None, "question": "자료로 요청서 작성",
                         "sources": evidence, "fields": {key: CHANNELS[PRESS_REQUEST].fields[key] for key in self.fields}, "limits": {}}
 
     def result(self, **changes):
@@ -41,6 +42,23 @@ class PressRequestSampleFormatTests(unittest.TestCase):
             _validate(self.result(body=self.fields["body"].split("\n\n")[0]), self.context, "draft")
         with self.assertRaisesRegex(Conflict, "직접 인용"):
             _validate(self.result(closing="담당자는 “이 문장은 참고자료에 없는 발언이다”라고 설명했다."), self.context, "draft")
+
+    def test_sparse_evidence_allows_short_copy_with_a_visible_reason(self):
+        context = {**self.context, "sources": [self.context["sources"][1]]}
+        result = self.result(body=self.fields["body"].split("\n\n")[1])
+        result["citations"] = [2]
+        result["questions"] = [f"확인할 내용 {index}" for index in range(12)]
+        checked = _validate(result, context, "draft")
+        self.assertIn("자세한 설명이 적어", checked["questions"][0])
+        self.assertTrue(any("문단" in note for note in checked["questions"]))
+
+    def test_request_recommendation_keeps_distinct_paragraphs_in_one_review_cell(self):
+        sources = [{"revision_id": index, "version_id": "book", "text": text, "method": "xlsx", "needs_review": False,
+                    "locator": {"kind": "xlsx_cell", "header": "출판사 리뷰", "sheet": "서지", "cell": "C17"}}
+                   for index, text in enumerate(self.fields["body"].split("\n\n"), 1)]
+        duplicate = {**sources[0], "revision_id": 5}
+        exercise = {**sources[1], "revision_id": 6, "text": "옳은 것은 " + sources[1]["text"]}
+        self.assertCountEqual(detailed_press_sources([*sources, duplicate, exercise]), [1, 2, 3, 4])
 
     def test_docx_uses_reference_table_typography_and_paragraph_format(self):
         fields = {**dict.fromkeys(CHANNELS[PRESS_REQUEST].fields, ""), **self.fields, "asset_note": "이미지 전달 일정 확인"}

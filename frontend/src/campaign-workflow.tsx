@@ -11,6 +11,8 @@ export type CampaignOverview = {
   keywords: string[];
   suggested_source_ids: number[];
   source_limit: number;
+  press_sources: Highlight[];
+  press_source_limit: number;
   external: ExternalStatus;
   is_demo: boolean;
 };
@@ -97,9 +99,15 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
   }, [previews.length, items]);
 
   const highlights = overview?.documents.flatMap(document => document.highlights) ?? [];
-  const sourceIds = (sourceChoice ?? overview?.suggested_source_ids ?? []).filter(id => highlights.some(item => item.revision_id === id));
   const selected = chosen ?? new Set(items.filter(item => !item.run || ['failed', 'cancelled'].includes(item.run.status)).map(item => item.channel));
-  const needsPermission = highlights.some(item => sourceIds.includes(item.revision_id)
+  const usePressSources = provider === 'openai' && selected.has('press_request') && !!overview?.press_sources.length;
+  const sources = usePressSources
+    ? [...overview.press_sources, ...highlights.filter(item => !overview.press_sources.some(source => source.revision_id === item.revision_id))]
+    : highlights;
+  const suggested = usePressSources ? overview.press_sources.map(item => item.revision_id) : overview?.suggested_source_ids;
+  const sourceLimit = usePressSources ? overview.press_source_limit : overview?.source_limit ?? 0;
+  const sourceIds = (sourceChoice ?? suggested ?? []).filter(id => sources.some(item => item.revision_id === id)).slice(0, sourceLimit);
+  const needsPermission = sources.some(item => sourceIds.includes(item.revision_id)
     && (!item.approved || (provider === 'openai' && !item.external_allowed)));
 
   async function act(operation: () => Promise<void>) {
@@ -154,13 +162,18 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
                 const next = new Set(selected);
                 if (event.target.checked) next.add(item.channel); else next.delete(item.channel);
                 setChosen(next);
+                if (item.channel === 'press_request' && provider === 'openai') setGranted(false);
               }} />{item.label}
           </label>)}
         </fieldset>
-        <details><summary>제안에 쓸 원문 {sourceIds.length}개 / 최대 {overview.source_limit}개</summary>
-          <div className="guided-sources">{highlights.map(item => <label className="check" key={item.revision_id}>
+        <details><summary>제안에 쓸 원문 {sourceIds.length}개 / 최대 {sourceLimit}개</summary>
+          {usePressSources && <p>보도자료 요청서에 쓸 책소개와 교재 구성 발췌를 먼저 표시합니다.</p>}
+          {usePressSources && sourceChoice && <button type="button" disabled={busy} onClick={() => {
+            setSourceChoice(undefined); setGranted(false);
+          }}>요청서 추천 원문 선택</button>}
+          <div className="guided-sources">{sources.map(item => <label className="check" key={item.revision_id}>
             <input type="checkbox" checked={sourceIds.includes(item.revision_id)}
-              disabled={busy || (!sourceIds.includes(item.revision_id) && sourceIds.length >= overview.source_limit)}
+              disabled={busy || (!sourceIds.includes(item.revision_id) && sourceIds.length >= sourceLimit)}
               onChange={event => {
                 setSourceChoice(event.target.checked ? [...sourceIds, item.revision_id] : sourceIds.filter(id => id !== item.revision_id));
                 setGranted(false);
@@ -236,6 +249,10 @@ function ProposalCard({ item, campaignId, busy, sendFeedback, apply, cancel }: {
       {result.context.revision_feedback && <p className="subtle">반영을 요청한 피드백 · {result.context.question}</p>}
       {Object.entries(result.result.fields).map(([key, value]) => <div key={key}>
         <strong>{item.fields[key]}</strong><p className="preserve">{value}</p>
+        {item.channel === 'press_request' && key === 'body' && <p className="subtle">
+          본문 {Array.from(value.trim().replace(/\s+/g, ' ')).length}자 · {value.split(/\r?\n/).filter(line => line.trim()).length}문단
+          {' / 견본 목표 약 600~850자 · 3~6문단'}
+        </p>}
       </div>)}
       <details><summary>인용 근거와 확인 사항</summary>
         <ul>{result.context.sources.filter(source => result.result!.citations.includes(source.revision_id)).map(source =>

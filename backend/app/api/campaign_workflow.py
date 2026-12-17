@@ -3,7 +3,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field, StringConstraints
 
-from app.services.campaign_workflow import GUIDED_SOURCE_LIMIT, CampaignWorkflow
+from app.services.campaign_workflow import CampaignWorkflow
+from app.services.press_requests import PRESS_SOURCE_LIMIT
 
 Channel = Literal["press_request", "press", "banner15", "banner21"]
 Identifier = Annotated[str, StringConstraints(min_length=1, max_length=60)]
@@ -12,7 +13,7 @@ Identifier = Annotated[str, StringConstraints(min_length=1, max_length=60)]
 class ProposalPreview(BaseModel):
     channels: list[Channel] = Field(min_length=1, max_length=4)
     provider: Literal["openai", "demo", "local"]
-    source_ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=GUIDED_SOURCE_LIMIT)
+    source_ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=PRESS_SOURCE_LIMIT)
     authorize_sources: bool = False
 
 
