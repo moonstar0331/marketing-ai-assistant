@@ -24,7 +24,9 @@ def main() -> None:
     try:
         result = {"blocks": extract(Path(path), file_format, int(unit))}
     except FileNotFoundError:
-        result = {"error": "ocr_or_original_missing"}
+        # FileNotFoundError carries no filename on Windows, so only the original can be checked directly;
+        # with the original present, the usual cause is a Tesseract executable that cannot be started.
+        result = {"error": "ocr_engine_missing" if Path(path).exists() else "original_missing"}
     except subprocess.TimeoutExpired:
         result = {"error": "ocr_timeout"}
     except Exception:

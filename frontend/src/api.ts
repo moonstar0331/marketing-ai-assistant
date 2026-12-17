@@ -51,6 +51,7 @@ export type Version = {
   id: string; document_id: string; filename: string; format: string; version: number; edition: string;
   approved: boolean; active: boolean; status: string;
   progress: { pending: number; completed: number; failed: number };
+  failures?: Record<string, number>;
 };
 
 export type DocumentSummary = { id: string; title: string; versions: Version[] };

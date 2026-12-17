@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AlertModal } from './modal';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type DocumentSummary, type IndexStatus, type RequestApi, type Version } from './api';
 import { CampaignSummary, type CampaignOverview } from './campaign-workflow';
-import { SourceViewer } from './source-viewer';
+import { SourceViewer, extractionErrors } from './source-viewer';
 import { RemoveButton } from './trash';
 
 type ImportOutcome = { filename: string; error?: string; duplicate?: boolean; version?: Version };
@@ -180,8 +180,10 @@ export function DocumentsPanel({ campaignId, request }: { campaignId: string; re
                   <button className="link-button" type="button" onClick={() => showOriginal(version)} aria-pressed={selectedId === version.id}>
                     {version.version}판 · {version.filename}
                   </button>
-                  <small>{states[version.status] ?? version.status} · 완료 {version.progress.completed} · 실패 {version.progress.failed}
+                  <small>{states[version.status] ?? version.status} · 완료 {version.progress.completed}/{version.progress.pending + version.progress.completed + version.progress.failed} · 실패 {version.progress.failed}
                     {version.active && ' · 적용 버전'}{version.approved && ' · 근거로 사용 중'}</small>
+                  {!['queued', 'running'].includes(version.status) && Object.entries(version.failures ?? {}).map(([code, count]) =>
+                    <small className="error-text" key={code}>실패 {count}건 · {extractionErrors[code] ?? '추출에 실패했습니다.'}</small>)}
                   <div className="actions">
                     <button type="button" disabled={!version.approved && version.progress.completed === 0}
                       onClick={() => void changeVersion(version, 'approve')}>{version.approved ? '근거 사용 중지' : '근거로 사용'}</button>

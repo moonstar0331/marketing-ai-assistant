@@ -197,6 +197,10 @@ class Documents:
         value["active"] = row["id"] == row["active_version_id"]
         value["approved"] = bool(row["approved"])
         value["progress"] = Workspace._counts(db, row["job_id"])
+        value["failures"] = dict(db.execute(
+            "SELECT error_code, count(*) FROM job_units WHERE job_id = ? AND status = 'failed' AND error_code IS NOT NULL GROUP BY error_code",
+            (row["job_id"],),
+        ).fetchall())
         return value
 
     @staticmethod

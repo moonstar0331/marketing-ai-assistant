@@ -28,9 +28,11 @@ export function sourceLabel(locator: Locator) {
 }
 
 const unitStates: Record<string, string> = { pending: '대기', completed: '완료', failed: '실패' };
-const errors: Record<string, string> = {
+export const extractionErrors: Record<string, string> = {
   extraction_failed: '파일 또는 페이지 내용을 추출하지 못했습니다.',
-  ocr_or_original_missing: 'OCR 프로그램 또는 원본 파일을 찾을 수 없습니다.',
+  ocr_engine_missing: 'OCR 프로그램(Tesseract)을 실행하지 못했습니다. 설치와 APP_TESSERACT 경로를 고친 뒤 재시도하세요. 설정 전에는 재시도해도 같은 결과입니다.',
+  original_missing: '원본 파일을 찾을 수 없습니다. 파일을 다시 등록하세요.',
+  ocr_or_original_missing: 'OCR 프로그램 또는 원본 파일을 찾을 수 없습니다. 설치와 APP_TESSERACT 경로를 확인하세요.',
   ocr_timeout: 'OCR 처리 시간이 제한을 초과했습니다.',
   extraction_timeout: '페이지 처리 시간이 제한을 초과했습니다.',
 };
@@ -125,7 +127,7 @@ export function SourceViewer({ campaignId, version, request, onCorrection }: {
         {showImage && units.length > 0 && <label>페이지<select value={unit} onChange={event => chooseUnit(event.target.value)}>
           {units.map(entry => <option key={entry.unit_key} value={entry.unit_key}>{entry.unit_key}{version.format === 'xlsx' ? '번 시트' : '쪽'} · {unitStates[entry.status] ?? entry.status}</option>)}
         </select></label>}
-        {unitInfo?.error_code && <p role="status">{errors[unitInfo.error_code] ?? '추출에 실패했습니다.'}</p>}
+        {unitInfo?.error_code && <p role="status">{extractionErrors[unitInfo.error_code] ?? '추출에 실패했습니다.'}</p>}
       </div>
       <AlertModal message={error} />
       {message && <p role="status">{message}</p>}

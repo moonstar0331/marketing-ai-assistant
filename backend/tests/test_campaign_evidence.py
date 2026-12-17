@@ -135,14 +135,15 @@ class CampaignEvidenceTests(unittest.TestCase):
         self.assertTrue(duplicate["duplicate"])
         self.assertEqual(duplicate["version"]["id"], first["version"]["id"])
         version_id = first["version"]["id"]
-        self.wait_for_version(current, version_id, "partial")
+        partial = self.wait_for_version(current, version_id, "partial")
+        self.assertEqual(partial["failures"], {"test_error": 1})
         path = f"{current}/versions/{version_id}"
         first_page = self.client.get(path + "/units/1/blocks").json()
         self.assertEqual(len(first_page), 1)
         self.assertEqual(self.client.get(path + "/preview/1").headers["content-type"], "image/png")
         self.failing.clear()
         self.assertEqual(self.client.post(path + "/retry", headers=self.headers).status_code, 204)
-        self.wait_for_version(current, version_id)
+        self.assertEqual(self.wait_for_version(current, version_id)["failures"], {})
         self.assertEqual(self.client.get(path + "/units/1/blocks").json(), first_page)
         self.assertEqual(len(self.client.get(path + "/units/2/blocks").json()), 1)
         response = self.client.post(other + "/documents", headers=self.headers, files=[valid])
