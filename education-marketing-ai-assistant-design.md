@@ -6,7 +6,7 @@
 
 ## 1. 권장 구성
 
-**Python FastAPI 백엔드와 React 프런트엔드를 분리해 개발하고, 웹앱과 Ollama를 Docker Compose로 배포한다.** Windows 실행 스크립트가 `app`과 `ollama` 두 컨테이너를 시작하고 기본 브라우저를 띄운다. `app`의 FastAPI가 빌드된 React 화면과 API를 같은 로컬 주소에서 제공한다. 문서 처리, 검색, 생성은 개인 PC에서 이루어지고 자료·편집본은 Docker 볼륨에 저장된다. [FastAPI 정적 파일](https://fastapi.tiangolo.com/tutorial/static-files/) · [Ollama Docker 설치](https://docs.ollama.com/docker) · [Docker Desktop Windows 설치](https://docs.docker.com/desktop/setup/install/windows-install/)
+**Python FastAPI 백엔드와 React 프런트엔드를 분리해 개발하고, 웹앱과 Ollama를 Docker Compose로 배포한다.** Windows 실행 스크립트가 `app`과 `ollama` 두 컨테이너를 시작하고 기본 브라우저를 띄운다. `app`의 FastAPI가 빌드된 React 화면과 API를 같은 로컬 주소에서 제공한다. 문서 처리와 검색은 개인 PC에서 실행하며 자료와 편집본은 로컬 저장소에 둔다. GPT 우선 업무 흐름에서는 승인된 대화와 근거만 GPT 호출에 포함한다. [FastAPI 정적 파일](https://fastapi.tiangolo.com/tutorial/static-files/) · [Ollama Docker 설치](https://docs.ollama.com/docker) · [Docker Desktop Windows 설치](https://docs.docker.com/desktop/setup/install/windows-install/)
 
 이미 Docker Desktop을 사용하는 PC라면 같은 실행 묶음으로 배포와 업데이트를 단순화할 수 있다. 처음 설치하는 PC에는 WSL 2와 Docker Desktop 준비가 필요하다. 실행 중 메모리와 디스크 사용량은 웹앱과 함께 WSL 2, 로컬 모델, OCR을 포함해 측정한다. [Docker Desktop WSL 2 권장 사항](https://docs.docker.com/desktop/features/wsl/best-practices/)
 
@@ -73,7 +73,7 @@ flowchart LR
       H --> M[Ollama]
       M --> V[(모델 볼륨)]
     end
-    H -. 승인된 요청만 .-> X[선택형 GPT API]
+    H -. 승인된 요청만 .-> X[OpenAI Responses API]
 ```
 
 1. `start.ps1`이 Docker Desktop 상태를 확인하고 `docker compose up -d --wait`로 컨테이너를 시작한다. 기본 브라우저 주소는 `http://127.0.0.1:8765`로 하고 포트 충돌 시 로컬 설정으로 변경한다. 이미 실행 중이면 같은 Compose 프로젝트의 브라우저 세션을 다시 연다. `stop.ps1`은 컨테이너를 중지하고 볼륨은 유지한다. 브라우저 탭을 닫아도 가져오기와 색인 작업은 진행된다. 생성·임베딩 모델 등록 상태는 웹 서버의 준비 상태와 구분해 데모 모드를 먼저 열 수 있게 한다. [Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/) · [Compose 서비스 설정](https://docs.docker.com/reference/compose-file/services/)
@@ -123,7 +123,7 @@ flowchart LR
 
 ### 모델 실행
 
-- `TextGenerationProvider`와 `EmbeddingProvider`를 분리한다. 기본은 내부 네트워크의 Ollama `/api/chat`과 `/api/embed`이며 데모는 가상 교재의 고정 응답을 사용한다. `OLLAMA_NO_CLOUD=1`로 설정하고 로컬 모델 태그만 허용한다. 보급형 PC에서는 `OLLAMA_MAX_LOADED_MODELS=1`과 `OLLAMA_NUM_PARALLEL=1`에서 시작한다. 문서 임베딩을 묶어서 처리하고 생성과 임베딩이 번갈아 실행될 때 모델 교체 시간이 허용 범위인지 확인한다. [Ollama 로컬 설정](https://docs.ollama.com/faq) · [생성 API](https://docs.ollama.com/api/chat) · [임베딩 API](https://docs.ollama.com/api/embed)
+- 생성과 임베딩 제공자를 분리한다. 목표 흐름에서는 연결된 GPT가 대화와 초안을 기본으로 맡고 내부 네트워크의 Ollama `/api/embed`가 의미 검색을 보조한다. `/api/chat`은 명시적으로 선택한 오프라인 생성에 쓰며 데모는 가상 교재의 고정 응답을 사용한다. `OLLAMA_NO_CLOUD=1`로 설정하고 로컬 모델 태그만 허용한다. 보급형 PC에서는 `OLLAMA_MAX_LOADED_MODELS=1`과 `OLLAMA_NUM_PARALLEL=1`에서 시작한다. 문서 임베딩을 묶어서 처리하고 생성과 임베딩이 번갈아 실행될 때 모델 교체 시간이 허용 범위인지 확인한다. [Ollama 로컬 설정](https://docs.ollama.com/faq) · [생성 API](https://docs.ollama.com/api/chat) · [임베딩 API](https://docs.ollama.com/api/embed)
 - 첫 시험에 쓰는 Intel UHD Graphics 630 PC는 CPU 실행을 기준으로 한다. Qwen3-0.6B `Q8_0`과 문맥 4K로 설치·연결·구조화 응답을 먼저 확인하고, 같은 샘플에서 Qwen3.5-4B `Q4_K_M`과 문맥 4K~8K의 응답 시간·품질을 비교한다. Windows 11 x64, RAM 16GB는 검증 가정이다. Windows·WSL 2 메모리, 모델 재로딩 지연, OCR 동시 실행을 실측해 최소 사양을 정한다. NVIDIA GPU 경로는 별도 검증한다. [Docker Desktop GPU 지원](https://docs.docker.com/desktop/features/gpu/) · [0.6B 모델 카드](https://huggingface.co/Qwen/Qwen3-0.6B) · [4B 모델 카드](https://huggingface.co/Qwen/Qwen3.5-4B)
 - 모델 입력의 문서와 사용자 지시는 역할을 분리한다. 앱이 선택한 사실·근거의 ID만 모델에 제공하고, 모델은 사실 후보·인용 ID·확인 질문 또는 초안 JSON을 돌려준다. 완료 시 스키마, 근거 ID가 요청 범위 안에 있는지, 단위와 수치가 확인된 사실에 연결되는지를 검증한다. 근거 링크는 앱이 구성한다. 새 출력은 비교 가능한 제안으로 보관하고 사용자가 적용할 때 새 편집 리비전을 만든다. 실패·취소는 기존 편집본을 보존한다.
 - 실행 기록에는 제공자·모델·모델팩 버전, 프롬프트·템플릿 버전, 사용 근거 ID, 상태, 소요 시간, 토큰 사용량 및 확인 가능한 비용을 넣는다. 원문·프롬프트 본문·비밀키는 진단 로그에서 제외한다.
@@ -183,3 +183,17 @@ flowchart LR
 - OpenAI의 **Sign in with ChatGPT**는 신원 확인과 ChatGPT 플랜을 이용한 모델 호출 권한을 각각 제공한다. 공식 문서는 오픈소스 앱과 일부 비공개 클라이언트의 플랜 연동을 안내한다. 자격이 있는 Plus·Pro 사용자는 API 키를 발급하지 않고 접속할 수 있다. 이 사내 앱과 조직의 계정 자격은 실계정으로 확인해야 한다. [공식 시작 안내](https://developers.openai.com/siwc/quickstart)
 - **설정 → 외부 GPT**에서 로그인과 연결 해제를 실행한다. 서버는 PKCE, 로그인 시작 세션과 일회용 쿠키, 서명과 nonce를 검증한 뒤 계정을 연결한다. 토큰을 원본·SQLite 백업과 분리해 보관하고 갱신 요청을 직렬화한다. 연결 계정의 모델을 선택하며, 미리보기 이후 모델이나 계정 연결이 바뀌면 새로 미리 봐야 한다. [로컬 앱 OAuth 흐름](https://developers.openai.com/siwc/token-sharing-open-source) · [계정별 모델과 호출](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
 - OAuth 호출은 `store: false`와 `stream: true`를 사용하고 `response.completed`의 결과만 적용한다. 시스템 지시는 `instructions`에 넣는다. 자료와 파생 문구의 현재 전송 권한을 확인하고 요청별 미리보기 동의를 받은 뒤 호출한다. 계정 연결은 ChatGPT 기존 대화의 읽기 권한을 부여하지 않는다. [프리뷰 제약](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) · [권한 범위](https://developers.openai.com/siwc/quickstart#understand-scopes)
+
+### GPT 우선 대화와 ChatGPT 프로젝트 활용
+
+현재 AI 초안·질문의 제공자 선택은 PC 로컬 모델에서 시작하며, GPT는 캠페인에서 명시적으로 선택하는 구조다. 적용 예정인 작업 순서와 인수 기준은 [GPT 우선 업무 흐름 작업계획](education-marketing-ai-assistant-work-plan.md#gpt-우선-업무-흐름)에 기록한다.
+
+| 실무자가 하려는 일 | 지원 방식 |
+| --- | --- |
+| 캠페인 등록 전이나 진행 중에 GPT와 대화 | 주 메뉴의 **GPT 작업실**에서 대화를 시작한다. 필요하면 캠페인을 연결하고 보낼 근거를 선택한다. 응답을 보면서 추가 질문을 하고, 선택한 답변을 캠페인 초안의 참고로 저장한다. |
+| ChatGPT의 특정 프로젝트에서 원래 대화 이어가기 | 캠페인에 권한이 있는 프로젝트·대화의 주소를 저장하고 **ChatGPT에서 열기**로 이동한다. 로그인에 쓰는 OAuth 권한은 프로젝트 목록·기존 대화 조회나 ChatGPT 사이드바와의 동기화를 제공하지 않는다. 프로젝트 지시사항과 첨부를 그대로 사용해야 할 때는 원래 프로젝트에서 작업한다. [로그인 권한 범위](https://developers.openai.com/siwc/token-sharing-open-source) · [ChatGPT 프로젝트](https://help.openai.com/en/articles/10169521-projects-in-chatgpt) |
+| 기존 대화 일부를 앱에서 참고 | 사용자가 내려받은 대화 JSON을 PC에서 열고 필요한 대화를 고른다. 프로젝트 소속을 확인할 수 있으면 필터를 제공하고, 그 정보가 없으면 제목·날짜·본문 검색과 캠페인 수동 지정을 제공한다. 자체 내보내기가 제한된 조직에서는 원본 링크와 필요한 발췌를 직접 등록하는 흐름을 제공한다. [ChatGPT 내보내기 안내](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data) |
+
+- 자유 대화는 기존 GPT 연결·계정별 모델 선택을 재사용하고, 정형 초안의 JSON 스키마 경로와 분리한다. Responses API로 메시지를 보낼 때 필요한 이전 문답을 `input`에 담고 서버는 스트림의 완료 응답을 저장한다. SQLite에 앱의 대화와 메시지를 두고 캠페인 연결은 선택 사항으로 둔다. 앱에서 작성한 문답은 앱 대화 목록에서 다시 열 수 있다. [공식 모델 호출 흐름](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) · [대화 문맥 제약](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+- 첫 질문은 캠페인 자료 없이도 작성할 수 있다. 이전 문답·가져온 대화·교재 발췌를 사용할 때는 포함 범위를 표시하고 기존 전송 허용 상태와 요청별 동의를 검증한다. GPT 응답을 초안에 반영할 때는 기존 근거 확인·수정·승인 절차를 거친다. 사용자 승인 뒤 선택한 자료만 보내며, 연결 실패나 한도 초과 시 모델 선택은 사용자에게 맡긴다.
+- OCR·키워드 검색·확인된 사실 검수·템플릿 기반 요청서 기본안은 모델 호출 없이 실행한다. Ollama 임베딩을 사용할 수 없을 때는 키워드 검색을 제공한다. GPT 경로는 로컬 생성 모델 다운로드를 요구하지 않도록 직접 실행과 Docker를 함께 검증한다.
