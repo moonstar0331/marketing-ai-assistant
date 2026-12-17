@@ -1,3 +1,4 @@
+import logging
 import os
 import tempfile
 from collections import defaultdict
@@ -8,6 +9,7 @@ import pdfplumber
 import pypdfium2
 from PIL import Image, ImageOps
 
+from . import rapid
 from .formats import PDF_LOCK, oriented_image, render_bitmap
 from .probe import ocr_probe
 from .text import chunks
@@ -117,6 +119,11 @@ def _page_ocr(image, page, rotation, region=None):
 
 def image_blocks(path: Path) -> list[dict]:
     image = oriented_image(path)
+    if rapid.available():
+        try:
+            return rapid.rapid_blocks(image, 1)
+        except Exception:
+            logging.getLogger(__name__).warning("RapidOCR failed; using Tesseract", exc_info=True)
     if image.height > 3000 and image.height >= 4 * image.width and image.width >= 160:
         return _long_image_blocks(image)
     image.thumbnail((3000, 3000))

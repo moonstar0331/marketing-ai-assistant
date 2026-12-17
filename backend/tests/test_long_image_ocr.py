@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+import os
 from unittest.mock import patch
 
 from PIL import Image, ImageDraw
@@ -9,6 +10,12 @@ from app.ingestion.pages import image_blocks
 
 
 class LongImageOCRTests(unittest.TestCase):
+    def setUp(self):
+        # These cases cover the Tesseract path; RapidOCR is exercised in test_rapid_ocr.
+        patcher = patch.dict(os.environ, {"APP_OCR_ENGINE": "tesseract"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_overlapping_tiles_keep_original_width_and_source_positions(self):
         # The marks on either side of the overlap midpoint appear in two scans each.
         marks = (1128, 1150, 3950)

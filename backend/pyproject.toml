@@ -21,6 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 local = ["python-dotenv==1.2.2"]
+ocr = ["rapidocr==3.10.1", "onnxruntime==1.32.0"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
