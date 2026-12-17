@@ -14,7 +14,8 @@ from app.db.documents import Conflict
 from app.ads.links import draft_ad_context
 from app.services.channels import CHANNELS, DEFAULT_BLOCKED, PRESS_COPY_FIELDS, PRESS_REQUEST, TEMPLATE_VERSION, validate_fields
 from app.services.facts import Facts, active_evidence
-from app.services.press_requests import press_starter, recommended_press_sources
+from app.services.press_request_docx import request_layout
+from app.services.press_requests import press_starter, recommended_press_sources, request_length_notes
 
 
 def _loads_revision(row) -> dict:
@@ -109,6 +110,8 @@ class Drafts:
                  if item["confirmed"] and item["confirmed"]["source"]["revision_id"] in revision["citations"]]
         cited_text = tuple(eligible[key] for key in revision["citations"] if key in eligible) if draft["channel"] == PRESS_REQUEST else ()
         result = validate_fields(draft["channel"], revision["fields"], revision["rules"], facts, revision["citations"], cited_text=cited_text)
+        if draft["channel"] == PRESS_REQUEST:
+            result["warnings"].extend(request_length_notes(revision["fields"]))
         if set(revision["citations"]) - eligible.keys():
             result["errors"].append("보정되거나 검색 범위에서 제외된 근거가 있습니다. 최신 근거를 선택해 주세요.")
         return result
@@ -239,43 +242,6 @@ class Drafts:
         return document
 
 
-def _request_layout(document, fields: dict[str, str]) -> None:
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.oxml import OxmlElement
-
-    template = CHANNELS[PRESS_REQUEST]
-    section = document.sections[0]
-    section.left_margin = section.right_margin = section.top_margin = section.bottom_margin = Mm(25.4)
-    table = document.add_table(rows=4, cols=4)
-    table.style = "Table Grid"
-    table.autofit = False
-    for column, width in zip(table.columns, (36, 48, 25, 50)):
-        column.width = Mm(width)
-        for cell in column.cells:
-            cell.width = column.width
-
-    title = table.cell(0, 0).merge(table.cell(0, 3)).paragraphs[0]
-    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = title.add_run("언론 보도자료 요청서")
-    run.bold, run.font.size = True, Pt(16)
-    for row, labels in ((1, ("department", "contact")), (2, ("press_schedule",)), (3, ("attachments",))):
-        if len(labels) == 1:
-            table.cell(row, 1).merge(table.cell(row, 3))
-        for index, key in enumerate(labels):
-            label = table.cell(row, index * 2)
-            label.paragraphs[0].add_run(template.fields[key]).bold = True
-            shading = OxmlElement("w:shd")
-            shading.set(qn("w:fill"), "F2F2F2")
-            label._tc.get_or_add_tcPr().append(shading)
-            table.cell(row, index * 2 + 1).text = fields[key]
-    for key in ("title", "lead", "body", "closing"):
-        document.add_heading(f"[{template.fields[key]}]", level=1)
-        for line in fields[key].splitlines() or [""]:
-            document.add_paragraph(line)
-        if key == "title" and fields["asset_note"]:
-            document.add_paragraph(fields["asset_note"])
-
-
 def _render_export(sections: list[tuple[str, str]], kind: str, *, channel: str, fields: dict[str, str]) -> bytes:
     if kind != "docx":
         if kind == "md":
@@ -290,7 +256,7 @@ def _render_export(sections: list[tuple[str, str]], kind: str, *, channel: str, 
     style.font.size = Pt(11)
     style.element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), "맑은 고딕")
     if channel == PRESS_REQUEST:
-        _request_layout(document, fields)
+        request_layout(document, fields)
     else:
         for label, text in sections:
             if label == "제목":

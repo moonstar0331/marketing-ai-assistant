@@ -1,23 +1,18 @@
 import { useEffect, useState } from 'react';
 import { campaignLink, errorMessage, type Campaign, type RequestApi } from './api';
-import { draftStates, type DraftState } from './editorial-types';
+import { draftStates } from './editorial-types';
+import { HomeCalendar, localDate, type WorkDate } from './home-calendar';
 
-type WorkDate = { date: string; title: string; kind: string; campaign_id: string; draft_id?: string; state?: DraftState };
 type Suggestion = {
   title: string; campaign: string; campaign_id: string; tab: string; note: string;
   field?: string; draft_id?: string; channel?: string; related?: number;
 };
 type Workspace = { campaigns: Campaign[]; dates: WorkDate[]; suggestions: Suggestion[]; recent: WorkDate[]; today: string };
 
-function localDate() {
-  const today = new Date();
-  return [today.getFullYear(), today.getMonth() + 1, today.getDate()].map(value => String(value).padStart(2, '0')).join('-');
-}
-
 function workDateLink(item: WorkDate) {
   if (!item.draft_id) return campaignLink(item.campaign_id);
   const query = new URLSearchParams({ tab: 'content', draft: item.draft_id });
-  if (item.state && item.state !== 'writing') query.set('step', 'review');
+  if (item.kind === '검토 예정' || item.kind === '게시 확인' || item.kind === '게시 실패' || (item.state && item.state !== 'writing')) query.set('step', 'review');
   return campaignLink(item.campaign_id, query);
 }
 
@@ -31,37 +26,6 @@ function suggestionLink(item: Suggestion) {
   if (item.channel) query.set('channel', item.channel);
   if (item.related) query.set('from', String(item.related));
   return campaignLink(item.campaign_id, query);
-}
-
-const calendarDate = new Intl.DateTimeFormat('ko-KR', { month: 'short', day: 'numeric', weekday: 'short' });
-
-function Schedule({ workspace }: { workspace: Workspace }) {
-  const [view, setView] = useState('upcoming');
-  const [month, setMonth] = useState(workspace.today.slice(0, 7));
-  const entries = view === 'upcoming'
-    ? workspace.dates.filter(item => item.date >= workspace.today && ['출시', '자료 마감', '검토 예정'].includes(item.kind))
-    : workspace.dates.filter(item => item.date.startsWith(month));
-  const rows = (items: WorkDate[]) => items.map(item => (
-    <li className="work-list-row" key={`${item.campaign_id}-${item.draft_id ?? ''}-${item.kind}-${item.date}`}>
-      <a href={workDateLink(item)}><strong>{item.title}</strong>
-        <small>{item.date === workspace.today ? '오늘 · ' : ''}{calendarDate.format(new Date(`${item.date}T00:00:00`))} · {item.kind}
-          {item.state && ` · ${draftStates[item.state]}`}</small>
-      </a>
-    </li>
-  ));
-  return <section aria-labelledby="schedule-title">
-    <div className="section-heading">
-      <h2 id="schedule-title">일정</h2>
-      <select aria-label="일정 보기" value={view} onChange={event => setView(event.target.value)}>
-        <option value="upcoming">다가오는 일정</option><option value="month">월별 일정</option>
-      </select>
-    </div>
-    {view === 'month' && <label className="spaced">볼 달<input type="month" value={month} onChange={event => setMonth(event.target.value)} /></label>}
-    {entries.length ? <>
-      <ul className="plain-list">{rows(entries.slice(0, 5))}</ul>
-      {entries.length > 5 && <details><summary>일정 더 보기 ({entries.length - 5})</summary><ul className="plain-list">{rows(entries.slice(5))}</ul></details>}
-    </> : <p className="subtle">{view === 'upcoming' ? '예정된 출시, 마감, 검토 일정이 없습니다.' : '선택한 달에 기록된 일정이 없습니다.'}</p>}
-  </section>;
 }
 
 export function WorkspaceHome({ request }: { request: RequestApi }) {
@@ -118,8 +82,7 @@ export function WorkspaceHome({ request }: { request: RequestApi }) {
         <button disabled={loadingDemo} onClick={() => void demo()}>예시 캠페인 열기</button>
       </div>
     </section>}
-    {!!workspace?.campaigns.length && <>
-      {resume && <section className="resume-card" aria-labelledby="resume-title">
+    {!!workspace?.campaigns.length && resume && <section className="resume-card" aria-labelledby="resume-title">
         <div>
           <h2 id="resume-title">작업 이어하기</h2>
           <p>{recent ? `${recent.title} · ${recent.kind}` : lastCampaign?.title}</p>
@@ -131,7 +94,10 @@ export function WorkspaceHome({ request }: { request: RequestApi }) {
             <a href={workDateLink(item)}><strong>{item.title}</strong><small>{item.kind} · {item.state && draftStates[item.state]}</small></a>
           </li>)}</ul>
         </details>}
-      </section>}
+    </section>}
+    {workspace && <HomeCalendar today={workspace.today} dates={workspace.dates} eventLink={workDateLink}
+      campaignTitles={Object.fromEntries(workspace.campaigns.map(item => [item.id, item.title]))} />}
+    {!!workspace?.campaigns.length && <>
       <div className="home-grid">
         <section aria-labelledby="suggestions-title">
           <h2 id="suggestions-title">할 일</h2>
@@ -142,16 +108,15 @@ export function WorkspaceHome({ request }: { request: RequestApi }) {
             </details>}
           </> : <p className="subtle">지금 확인할 항목이 없습니다.</p>}
         </section>
-        <Schedule workspace={workspace} />
+        <section aria-labelledby="work-title">
+          <div className="section-heading"><h2 id="work-title">캠페인</h2><a href="/campaigns">전체 캠페인 보기</a></div>
+          <ul className="plain-list">{workspace.campaigns.slice(0, 5).map(item => <li className="work-list-row" key={item.id}>
+            <a href={campaignLink(item.id)}><strong>{item.title}</strong>
+              <small>{item.book_title} · {item.edition}{item.deadline && ` · 마감 ${item.deadline}`}</small>
+            </a>
+          </li>)}</ul>
+        </section>
       </div>
-      <section aria-labelledby="work-title" className="spaced-section">
-        <div className="section-heading"><h2 id="work-title">캠페인</h2><a href="/campaigns">전체 캠페인 보기</a></div>
-        <ul className="plain-list">{workspace.campaigns.slice(0, 5).map(item => <li className="work-list-row" key={item.id}>
-          <a href={campaignLink(item.id)}><strong>{item.title}</strong>
-            <small>{item.book_title} · {item.edition}{item.deadline && ` · 마감 ${item.deadline}`}</small>
-          </a>
-        </li>)}</ul>
-      </section>
     </>}
   </>;
 }

@@ -251,8 +251,11 @@ class EditorialTests(unittest.TestCase):
                     paragraphs = [paragraph.text for paragraph in document.paragraphs]
                     if channel == "press_request":
                         self.assertEqual(document.tables[0].cell(0, 0).text, "언론 보도자료 요청서")
-                        self.assertIn("[리드문]", paragraphs)
-                        self.assertIn("[본문]", paragraphs)
+                        self.assertTrue(any(value.startswith("[리드문]") for value in paragraphs))
+                        self.assertTrue(any(value.startswith("[본문]") for value in paragraphs))
+                        self.assertTrue(any(value.startswith("[마무리]") for value in paragraphs))
+                        self.assertEqual(len(document.sections[0].header.part.rels), 1)
+                        self.assertAlmostEqual(document.sections[0].top_margin.mm, 30, places=1)
                     else:
                         self.assertIn("리드", paragraphs)
                         self.assertIn("본문", paragraphs)

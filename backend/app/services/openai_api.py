@@ -53,13 +53,13 @@ class OpenAI:
             return bool(profile["model"] and profile["credentials"])
         return self._key() is not None
 
-    def payload(self, messages: list[dict], schema: dict, model: str, binding: str) -> dict:
+    def payload(self, messages: list[dict], schema: dict, model: str, binding: str, *, output_limit: int = 1800) -> dict:
         text = {"format": {"type": "json_schema", "name": "marketing_proposal", "strict": True, "schema": schema}}
         if binding.startswith("chatgpt:"):
             return {"model": model, "instructions": messages[0]["content"], "input": messages[1:],
                     "store": False, "stream": True, "text": text}
         return {
-            "model": model, "input": messages, "store": False, "max_output_tokens": 1800, "text": text,
+            "model": model, "input": messages, "store": False, "max_output_tokens": output_limit, "text": text,
         }
 
     async def authorization(self, binding: str, model: str) -> str:

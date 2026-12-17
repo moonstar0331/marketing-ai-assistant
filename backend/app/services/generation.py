@@ -19,7 +19,8 @@ from app.services.external_policy import ExternalPolicy, text_digest
 from app.services.facts import Facts, active_evidence
 from app.services.followups import compact, followup_questions
 from app.services.openai_api import OpenAIRequestError
-from app.services.press_requests import recommended_press_sources
+from app.services.press_requests import (PRESS_FORMAT_GUIDE, copy_paragraphs, recommended_press_sources,
+                                         request_length_notes, unsupported_quote)
 
 PROMPT_VERSION = 1
 SYSTEM = (
@@ -114,6 +115,16 @@ def _validate(result: dict, context: dict, purpose: str) -> dict:
         quantities.update(*(numeric_claims(item["text"]) for item in context["sources"] if item["revision_id"] in citations))
     if set().union(*(numeric_claims(text) for text in texts)) - quantities:
         raise ValueError("unconfirmed quantity")
+    if context.get("press_format"):
+        evidence = [item["text"] for item in context["sources"] if item["revision_id"] in citations]
+        if unsupported_quote(fields, evidence):
+            raise Conflict("선택한 원문에서 확인할 수 없는 직접 인용이 있습니다. 발언 원문을 추가하거나 인용 없이 요청해 주세요.")
+        # A short excerpt or incomplete launch material should not trigger invented copy just to meet a target.
+        material = {compact(item["text"], 800) for item in context["sources"] if len(item["text"].strip()) >= 65}
+        if context["press_format"] == "gpt" and len(material) >= 3 and sum(map(len, material)) >= 700:
+            if len(fields["lead"].strip()) < 95 or len(fields["body"].strip()) < 500 or len(copy_paragraphs(fields["body"])) < 3:
+                raise Conflict("요청서가 견본 분량에 못 미쳤습니다. 출간 배경·교재 구성·학습 활용 근거를 골라 다시 요청해 주세요.")
+        result["questions"] = list(dict.fromkeys([*questions, *request_length_notes(fields)]))[:12]
     return result
 
 
@@ -244,8 +255,13 @@ class Generation:
                            "text": "\n".join(value for key, value in json.loads(row["fields"]).items()
                                              if key != "link" and (row["channel"] != PRESS_REQUEST or key in PRESS_COPY_FIELDS))[:600]}
             channel = draft["channel"] if draft else None
+            press_format = "gpt" if provider == "openai" else "local" if provider == "local" else None
+            press_format = press_format if channel == PRESS_REQUEST else None
+            excerpt_limit = {"gpt": 850, "local": 340}.get(press_format, 260)
             context = {"question": question, "channel": channel, "related": related, "facts": facts,
-                       "sources": [{**source_map[key], "text": source_map[key]["text"][:260]} for key in references]}
+                       "sources": [{**source_map[key], "text": source_map[key]["text"][:excerpt_limit]} for key in references]}
+            if press_format:
+                context["press_format"] = press_format
             if workflow:
                 context["workflow"] = True
             if previous:
@@ -269,6 +285,8 @@ class Generation:
                 channel_template = CHANNELS[channel]
                 revision = self.drafts.revision(db, draft_id, draft["current_revision_id"])
                 editable = PRESS_COPY_FIELDS if channel == PRESS_REQUEST else tuple(key for key in channel_template.fields if key != "link")
+                if press_format == "gpt":
+                    editable = (*editable, "closing")
                 context["fields"] = {key: channel_template.fields[key] for key in editable}
                 context["limits"] = revision["rules"]["limits"]
             if revised_from:
@@ -282,9 +300,9 @@ class Generation:
                 context["revision_feedback"] = {
                     "from": revised_from,
                     "fields": {name: value[:2500 if provider == "openai" else 160]
-                               for name, value in prior["result"]["fields"].items()},
+                               for name, value in prior["result"]["fields"].items() if name in context["fields"]},
                 }
-            input_limit = 30_000 if workflow and provider == "openai" else 6900
+            input_limit = 38_000 if press_format == "gpt" else 30_000 if workflow and provider == "openai" else 9000 if press_format else 6900
             if len(self._message(context).encode()) > input_limit:
                 raise Conflict("미리보기의 자료 분량이 큽니다. 발췌나 참고 초안을 줄여 주세요.")
             request_id = str(uuid4())
@@ -304,7 +322,7 @@ class Generation:
                    prompt_version, template_version, context, status, created_at, external_payload_digest)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preview', ?, ?)""",
                 (request_id, campaign_id, draft_id, draft["current_revision_id"] if draft else None, purpose, provider, model,
-                 PROMPT_VERSION, TEMPLATE_VERSION if draft else None, json.dumps(context, ensure_ascii=False), now(), digest),
+                 2 if press_format else PROMPT_VERSION, TEMPLATE_VERSION if draft else None, json.dumps(context, ensure_ascii=False), now(), digest),
             )
             return self.row(db, campaign_id, request_id)
 
@@ -367,7 +385,8 @@ class Generation:
 
     def _external_payload(self, context, purpose, model):
         return self.external.client.payload(self.messages(context), _schema(context, purpose, size_constraints=False),
-                                            model, context.get("external_binding", "api_key"))
+                                            model, context.get("external_binding", "api_key"),
+                                            output_limit=3600 if context.get("press_format") == "gpt" else 1800)
 
     @staticmethod
     def _payload_digest(request_id, payload):
@@ -408,6 +427,8 @@ class Generation:
         lines.append("승인 발췌:")
         for item in context["sources"]:
             label = item["locator"].get("header", "") if context["channel"] == PRESS_REQUEST else ""
+            if context.get("press_format"):
+                label = " · ".join(part for part in (item["filename"], label) if part)
             caption = f" ({label})" if label else ""
             lines.append(f"- 발췌 {item['revision_id']}{caption}: {item['text']}")
         if context["related"]:
@@ -426,6 +447,10 @@ class Generation:
     @staticmethod
     def messages(context):
         system = PRESS_SYSTEM if context["channel"] == PRESS_REQUEST else SYSTEM
+        if context.get("press_format"):
+            system += " " + PRESS_FORMAT_GUIDE
+            if "closing" not in context["fields"]:
+                system += " 마무리는 현재 작성 필드에서 제외하고 확인 사항만 남기세요."
         if context.get("conversation"):
             system += " 후속 질문에서는 승인 발췌의 수치도 원문 표기 그대로 사용할 수 있습니다. 과거 응답만으로 주장을 확인하지 마세요."
         if context.get("revision_feedback"):
@@ -512,6 +537,8 @@ class Generation:
             fields = {**current["fields"], **result["fields"]}
             citations = result["citations"]
             if draft["channel"] == PRESS_REQUEST:
+                if current["fields"].get("closing", "").strip():
+                    fields["closing"] = current["fields"]["closing"]
                 citations = list(dict.fromkeys([*citations, *current["citations"]]))
             revision_id = self.drafts.append(db, draft, fields, current["rules"], citations, "AI 초안 제안 적용",
                                             current["reused_from"], generation_context=run["context"])

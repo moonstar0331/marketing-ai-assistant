@@ -191,7 +191,7 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
   const externalPreview = run?.provider === 'openai' && run.status === 'preview';
   return <section className="spaced-section" aria-labelledby={draft ? 'generation-title' : 'follow-up-title'}>
     <h2 id={draft ? 'generation-title' : 'follow-up-title'}>{pressRequest ? '참고자료로 요청서 초안 만들기' : draft ? 'AI 초안 제안' : '자료로 후속 질문'}</h2>
-    {pressRequest && <p className="subtle">AI가 헤드라인·리드문·본문을 제안합니다. 요청 부서, 보도 희망일, 이미지 일정과 마무리는 직접 작성하세요.</p>}
+    {pressRequest && <p className="subtle">견본의 기사체와 분량에 맞춰 헤드라인·리드문·본문을 제안합니다. GPT는 근거가 있는 경우 마무리도 제안합니다. 담당자와 보도 희망일, 이미지 일정은 직접 입력하세요.</p>}
     {pressRequest && options && options.sources.length === 0 && <p>먼저 <a href={campaignLink(campaignId)}>교재 자료</a>에서 PDF나 서지 엑셀을 올리고 <strong>근거로 사용</strong>을 누르세요.</p>}
     <form className="form-stack" onSubmit={preview}>
       <label>실행 방식<select name="provider" value={provider} onChange={event => {

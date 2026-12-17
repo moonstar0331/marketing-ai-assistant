@@ -36,7 +36,7 @@ class CampaignWorkflowTests(unittest.TestCase):
         direction = payload["input"][-1]["content"]
         fields = {"title": "실전 수학 출간 소식", "lead": "실전 수학을 준비하는 독자에게 교재의 다양한 학습 구성을 소개합니다.",
                   "body": "교재는 실전 모의고사와 문항별 상세 해설을 담았습니다. 실전 감각을 점검하고 단원별 오답을 다시 살필 수 있습니다.",
-                  "copy": "실전 수학 한 권으로"}
+                  "copy": "실전 수학 한 권으로", "closing": ""}
         if "해설을 앞세워" in direction:
             fields["copy"] = "상세 해설로 실전 대비"
         output = {"fields": {key: fields[key] for key in schema["fields"]["required"]},

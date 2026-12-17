@@ -26,4 +26,5 @@ local = ["python-dotenv==1.2.2"]
 include = ["app*"]
 
 [tool.setuptools.package-data]
+"app" = ["assets/*.png"]
 "app.db" = ["migrations/*.sql"]

@@ -136,9 +136,10 @@ def _work(catalog: Catalog, documents: Documents, facts: Facts, drafts: Drafts, 
             if item["review_on"]:
                 dates.append({**shared, "date": item["review_on"], "kind": "검토 예정"})
             if item["state"] == "exported" and item["exported_at"]:
-                dates.append({**shared, "date": item["exported_at"][:10], "kind": "내보낸 편집본"})
+                dates.append({**shared, "date": item["exported_at"][:10], "timestamp": item["exported_at"], "kind": "내보낸 편집본"})
             if publication:
-                dates.append({**shared, "date": publication["occurred_at"][:10], "kind": "게시 실패" if failed else "게시 확인"})
+                dates.append({**shared, "date": publication["occurred_at"][:10], "timestamp": publication["occurred_at"],
+                              "kind": "게시 실패" if failed else "게시 확인"})
             if item["state"] == "review_needed" or failed:
                 suggestions.append({"campaign_id": campaign_id, "campaign": campaign["title"], "tab": "content", "draft_id": item["id"],
                                     "title": f"{label} {'게시 결과 확인' if failed else '검토'}",
