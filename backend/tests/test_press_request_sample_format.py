@@ -5,7 +5,7 @@ from docx import Document
 from docx.oxml.ns import qn
 
 from app.db.documents import Conflict
-from app.services.channels import CHANNELS, PRESS_REQUEST
+from app.services.channels import CHANNELS, PRESS_REQUEST, validate_fields
 from app.services.drafts import _render_export
 from app.services.generation import Generation, _validate
 from app.services.press_requests import detailed_press_sources
@@ -59,6 +59,40 @@ class PressRequestSampleFormatTests(unittest.TestCase):
         duplicate = {**sources[0], "revision_id": 5}
         exercise = {**sources[1], "revision_id": 6, "text": "옳은 것은 " + sources[1]["text"]}
         self.assertCountEqual(detailed_press_sources([*sources, duplicate, exercise]), [1, 2, 3, 4])
+
+    def test_selected_pdf_cell_does_not_send_competitor_counts_from_locator(self):
+        source = {"revision_id": 5, "text": "워크북을 활용해 일일 테스트와 누적 테스트로 복습할 수 있다.",
+                  "filename": "비교표 261026.pdf", "locator": {"kind": "pdf_cell", "header": "경쟁 교재 표제어 900개"}}
+        context = {**self.context, "sources": [*self.context["sources"], source]}
+        self.assertIn("900개", Generation.messages(context)[1]["content"])
+        grounded_context = {**context, "press_grounding": True}
+        message = Generation.messages(grounded_context)[1]["content"]
+        self.assertIn(source["text"], message)
+        self.assertNotIn("900개", message)
+        self.assertNotIn("261026", message)
+        result = self.result(body=self.fields["body"] + " 표제어 900개를 수록했다.")
+        result["citations"].append(5)
+        with self.assertRaisesRegex(Conflict, r"본문의 수치\(900개\).*근거"):
+            _validate(result, grounded_context, "draft")
+
+    def test_vocabulary_counts_keep_their_unit_and_need_the_actual_citation(self):
+        source = {"revision_id": 5, "text": "필수 어휘 2,700개를 다뤘다. 중등 각 750개, 고등 1,200개의 필수 어휘를 수록했다."}
+        context = {**self.context, "sources": [*self.context["sources"], source]}
+        lead = "중등은 각 750단어, 고등은 1,200단어이며 전체 교재에 2,700단어를 수록했다."
+        result = self.result(lead=lead)
+        with self.assertRaisesRegex(Conflict, "제안의 인용에서 빠졌습니다"):
+            _validate(result, context, "draft")
+        result["citations"].append(5)
+        self.assertEqual(_validate(result, context, "draft")["fields"]["lead"], lead)
+        permitted = tuple(item["text"] for item in context["sources"])
+        rules = {"limits": {}, "blocked": []}
+        fields = {"department": "편집부", "contact": "담당자", **result["fields"]}
+        self.assertEqual(validate_fields(PRESS_REQUEST, fields, rules, [], result["citations"], cited_text=permitted)["errors"], [])
+        for count in ("751단어", "750문항", "3종"):
+            with self.subTest(count=count):
+                invalid = {**result, "fields": {**result["fields"], "lead": lead + f" 이번에 {count}도 수록했다."}}
+                with self.assertRaisesRegex(Conflict, rf"리드문의 수치\({count}\).*근거"):
+                    _validate(invalid, context, "draft")
 
     def test_docx_uses_reference_table_typography_and_paragraph_format(self):
         fields = {**dict.fromkeys(CHANNELS[PRESS_REQUEST].fields, ""), **self.fields, "asset_note": "이미지 전달 일정 확인"}

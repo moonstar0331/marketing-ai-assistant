@@ -37,20 +37,28 @@ CHANNELS = {
 }
 
 # Keep compact title markers such as 500제 distinct from item counts such as 500문항.
-NUMBERS = re.compile(
-    r"(?<![\d,.])(\d+(?:,\d{3})*(?:\.\d+)?)\s*"
-    r"(문항|문제|개월|개|회|권|쪽|페이지|학년|년|월|일|원|명|시간|분|주|%|퍼센트|(?<!\s)제)?"
+AMOUNT = r"\d+(?:,\d{3})*(?:\.\d+)?"
+NUMBER_START = rf"(?<![\d,.])({AMOUNT})\s*"
+UNITS = r"문항|문제|개월|개|회|권|쪽|페이지|학년|년|월|일|원|명|시간|분|주|%|퍼센트|(?<!\s)제"
+VOCABULARY = r"어휘|단어|표제어"
+NUMBERS = re.compile(rf"{NUMBER_START}({UNITS})?")
+PRESS_NUMBERS = re.compile(rf"{NUMBER_START}({VOCABULARY}|학년도|종(?!합)|단계|{UNITS})?")
+VOCABULARY_COUNTS = re.compile(
+    rf"(?:{VOCABULARY})\s+({AMOUNT})\s*개|"
+    rf"{NUMBER_START}개(?:\s*[,·]\s*(?:초등|중등|고등)\s*(?:각\s*)?({AMOUNT})\s*개)?"
+    rf"(?:의\s*|\s+)(?:필수\s+)?(?:{VOCABULARY})"
 )
 DATES = re.compile(r"(?<!\d)(\d{4})\s*(?:년\s*|[-./])(\d{1,2})\s*(?:월\s*|[-./])(\d{1,2})\s*일?(?!\d)")
-UNIT_ALIASES = {"문제": "문항", "페이지": "쪽", "퍼센트": "%"}
+UNIT_ALIASES = {"문제": "문항", "페이지": "쪽", "퍼센트": "%", "단어": "어휘", "표제어": "어휘"}
 CURRICULUM = re.compile(r"\b\d{4}\s*(?:년\s*)?개정\s*교육\s*과정")
 
 
-def numeric_claims(text: str, *, items: bool = False) -> set[tuple[str, str]]:
+def numeric_claims(text: str, *, items: bool = False, channel: str | None = None) -> set[tuple[str, str]]:
     text = unicodedata.normalize("NFKC", text)
     claims = {(f"{year}-{int(month):02}-{int(day):02}", "") for year, month, day in DATES.findall(text)}
     text = DATES.sub(" ", text)
-    for match in NUMBERS.finditer(text):
+    numbers = PRESS_NUMBERS if channel == PRESS_REQUEST else NUMBERS
+    for match in numbers.finditer(text):
         number, unit = match.groups()
         unit = UNIT_ALIASES.get(unit, unit) or ""
         if (items and unit in {"", "개"}) or (unit == "개" and re.search(r"(?:문항|문제)[^.!?\n]{0,20}$", text[:match.start()])):
@@ -60,16 +68,21 @@ def numeric_claims(text: str, *, items: bool = False) -> set[tuple[str, str]]:
 
 
 def allowed_numbers(facts: list[dict], *, channel: str | None = None, cited_text: Sequence[str] = ()) -> set[tuple[str, str]]:
-    allowed = set().union(*(numeric_claims(fact["value"] + fact.get("unit", ""), items=fact["field"] == "items") for fact in facts))
+    allowed = set().union(*(numeric_claims(fact["value"] + fact.get("unit", ""), items=fact["field"] == "items", channel=channel)
+                            for fact in facts))
     if channel == PRESS_REQUEST:
-        allowed.update(*(numeric_claims(text) for text in cited_text))
+        for text in cited_text:
+            allowed.update(numeric_claims(text, channel=channel))
+            normalized = unicodedata.normalize("NFKC", text)
+            allowed.update((number.replace(",", ""), "어휘") for match in VOCABULARY_COUNTS.findall(normalized)
+                           for number in match if number)
     elif channel in BANNER_CHANNELS:
         allowed.update(claim for text in cited_text for claim in numeric_claims(text) if claim[1] == "제")
     return allowed
 
 
 def format_number(number: str, unit: str) -> str:
-    return f"{number}{unit}"
+    return f"{number}{'단어' if unit == '어휘' else unit}"
 
 
 def validate_fields(channel: str, fields: dict[str, str], rules: dict, facts: list[dict], citations: list[int],
@@ -95,7 +108,7 @@ def validate_fields(channel: str, fields: dict[str, str], rules: dict, facts: li
                 errors.append(f"{label}에 금칙어가 있습니다 — {word}")
         if channel == PRESS_REQUEST and key not in (*PRESS_COPY_FIELDS, "closing"):
             continue
-        difference = numeric_claims(text) - allowed
+        difference = numeric_claims(text, channel=channel) - allowed
         if difference:
             numbers = ", ".join(format_number(*value) for value in sorted(difference))
             basis = "선택한 원문이나 확인 사실" if channel == PRESS_REQUEST or channel in BANNER_CHANNELS else "확인된 사실"

@@ -14,7 +14,7 @@ from app.db.catalog import now
 from app.db.database import connection, transaction
 from app.db.documents import Conflict
 from app.services.channels import (BANNER_CHANNELS, CHANNELS, PRESS_COPY_FIELDS, PRESS_REQUEST, TEMPLATE_VERSION,
-                                   allowed_numbers, numeric_claims)
+                                   allowed_numbers, format_number, numeric_claims)
 from app.services.drafts import Drafts
 from app.services.external_policy import ExternalPolicy, text_digest
 from app.services.facts import Facts, active_evidence
@@ -111,12 +111,27 @@ def _validate(result: dict, context: dict, purpose: str) -> dict:
         raise ValueError("empty text")
     if not citations:
         raise Conflict("모델이 원문 근거를 인용하지 않았습니다. 문구의 근거가 되는 원문을 골라 다시 요청해 주세요.")
+    channel = context.get("channel")
     facts = [fact for fact in context["facts"] if fact["revision_id"] in citations]
     evidence = [item["text"] for item in context["sources"] if item["revision_id"] in citations]
-    quantities = allowed_numbers(facts, channel=context.get("channel"), cited_text=evidence)
+    quantities = allowed_numbers(facts, channel=channel, cited_text=evidence)
     if context.get("conversation"):
         quantities.update(*(numeric_claims(text) for text in evidence))
-    if set().union(*(numeric_claims(text) for text in texts)) - quantities:
+    if channel == PRESS_REQUEST:
+        for field, text in fields.items():
+            unsupported = numeric_claims(text, channel=channel) - quantities
+            if unsupported:
+                label = CHANNELS[PRESS_REQUEST].fields[field]
+                selected = allowed_numbers(context["facts"], channel=channel,
+                                           cited_text=[item["text"] for item in context["sources"]])
+                absent = unsupported - selected
+                numbers = ", ".join(format_number(*value) for value in sorted(absent or unsupported)[:4])
+                if not absent:
+                    raise Conflict(f"{label}의 수치({numbers})가 선택한 발췌에 있지만 제안의 인용에서 빠졌습니다. "
+                                   "같은 발췌로 다시 요청해 주세요.")
+                raise Conflict(f"{label}의 수치({numbers})에 대한 근거를 확인할 수 없습니다. "
+                               "해당 수치와 단위가 적힌 교재 원문을 선택해 다시 요청해 주세요.")
+    elif set().union(*(numeric_claims(text) for text in texts)) - quantities:
         raise Conflict("제안에 근거에서 확인할 수 없는 숫자나 단위가 있습니다. 사실 확인에서 수치를 확정하거나 숫자가 없는 발췌를 골라 다시 요청해 주세요.")
     if context.get("press_format"):
         if unsupported_quote(fields, evidence):
@@ -266,6 +281,7 @@ class Generation:
                        "sources": [{**source_map[key], "text": source_map[key]["text"][:excerpt_limit]} for key in references]}
             if press_format:
                 context["press_format"] = press_format
+                context["press_grounding"] = True
             if press_format == "gpt":
                 context["press_sample"] = True
             if channel in BANNER_CHANNELS:
@@ -330,7 +346,7 @@ class Generation:
                    prompt_version, template_version, context, status, created_at, external_payload_digest)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preview', ?, ?)""",
                 (request_id, campaign_id, draft_id, draft["current_revision_id"] if draft else None, purpose, provider, model,
-                 4 if context.get("press_sample") else 3 if context.get("banner_format") else 2 if press_format else PROMPT_VERSION,
+                 5 if press_format else 3 if context.get("banner_format") else PROMPT_VERSION,
                  TEMPLATE_VERSION if draft else None, json.dumps(context, ensure_ascii=False), now(), digest),
             )
             return self.row(db, campaign_id, request_id)
@@ -436,7 +452,10 @@ class Generation:
         lines.append("승인 발췌:")
         for item in context["sources"]:
             label = item["locator"].get("header", "") if context["channel"] == PRESS_REQUEST else ""
-            if context.get("press_format"):
+            if context.get("press_grounding"):
+                if item["locator"].get("kind") != "xlsx_cell" or len(label) > 32 or any(char.isdecimal() for char in label):
+                    label = ""
+            elif context.get("press_format"):
                 label = " · ".join(part for part in (item["filename"], label) if part)
             caption = f" ({label})" if label else ""
             lines.append(f"- 발췌 {item['revision_id']}{caption}: {item['text']}")
@@ -460,6 +479,11 @@ class Generation:
             system += " " + (PRESS_SAMPLE_GUIDE if context.get("press_sample") else PRESS_FORMAT_GUIDE)
             if "closing" not in context["fields"]:
                 system += " 마무리는 현재 작성 필드에서 제외하고 확인 사항만 남기세요."
+        if context.get("press_grounding"):
+            system += (
+                " 숫자를 쓰기 전에 그 숫자와 단위가 들어 있는 발췌를 citations에 포함했는지 확인하세요."
+                " 권별 수치를 다른 권에 쓰거나, 합계·종수·날짜를 계산하거나 추정하지 마세요."
+            )
         if context.get("banner_format"):
             system += (
                 " 공백과 문장부호를 포함해 글자 수 제한 안에서 배너 문구 한 줄만 작성하세요."
