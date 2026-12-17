@@ -15,7 +15,7 @@ const modelStates = {
   unavailable: 'Ollama 연결 필요',
 };
 
-export function SettingsPage({ request, close }: { request: RequestApi; close: () => void }) {
+export function SettingsPage({ request }: { request: RequestApi }) {
   const [status, setStatus] = useState<SystemStatus>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -45,10 +45,6 @@ export function SettingsPage({ request, close }: { request: RequestApi; close: (
   return <>
     <div className="page-heading"><h1>설정</h1></div>
     <div className="settings-grid">
-      <section aria-labelledby="storage-title">
-        <h2 id="storage-title">백업·복원</h2>
-        <WorkspaceRecovery request={request} directory={status?.workspace.directory} />
-      </section>
       <section aria-labelledby="model-title">
         <h2 id="model-title">AI 연결</h2>
         {status && <p className={`model-pill ${status.ollama.state}`} role="status">{modelStates[status.ollama.state]}</p>}
@@ -65,14 +61,12 @@ export function SettingsPage({ request, close }: { request: RequestApi; close: (
           ))}</ul>
         </details>}
       </section>
-      <TrashPanel request={request} />
-      <section aria-labelledby="connection-title">
-        <h2 id="connection-title">브라우저 연결</h2>
-        <div className="actions">
-          <button onClick={close}>브라우저 연결 종료</button>
-        </div>
-      </section>
       <ExternalSettings request={request} />
+      <section aria-labelledby="storage-title">
+        <h2 id="storage-title">백업·복원</h2>
+        <WorkspaceRecovery request={request} directory={status?.workspace.directory} />
+      </section>
+      <TrashPanel request={request} />
     </div>
   </>;
 }

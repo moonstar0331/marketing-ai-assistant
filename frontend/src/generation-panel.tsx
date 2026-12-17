@@ -1,11 +1,51 @@
-import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
-import { evidenceLink, type ContentIndex, type DraftDetail, type GenerationOptions, type GenerationProvider, type GenerationRun } from './editorial-types';
+import { evidenceLink, type ContentIndex, type DraftDetail, type Evidence, type GenerationOptions, type GenerationProvider, type GenerationRun } from './editorial-types';
 import { sourceLabel } from './source-viewer';
 import { CHATGPT_USAGE } from './external-settings';
 import { ExternalPermission } from './external-permission';
 
 const statuses = { preview: '입력 확인', queued: '대기 중', running: '모델 처리 중', succeeded: '생성 완료', failed: '실패', cancelled: '취소됨' };
+const SOURCE_LIMIT = 10;
+
+function SourceExcerptSelection({ sources, recommended, external }: {
+  sources: Evidence[]; recommended: ReadonlySet<number>; external: boolean;
+}) {
+  const [selection, setSelection] = useState<Set<number>>();
+  const selectAll = useRef<HTMLInputElement>(null);
+  const sourceIds = sources.map(item => item.revision_id);
+  const selected = new Set(sourceIds.filter(id => selection ? selection.has(id) : !external && recommended.has(id)));
+  const allSelected = sources.length > 0 && selected.size === sources.length;
+
+  useEffect(() => {
+    if (selectAll.current) selectAll.current.indeterminate = selected.size > 0 && !allSelected;
+  }, [selected.size, allSelected]);
+
+  return <fieldset className="selection-list">
+    {sources.length === 0 ? <p>{external ? 'GPT 전송을 허용한 발췌가 아직 없습니다.' : '교재 자료에서 검색 승인한 원문이 표시됩니다.'}</p> : <>
+      <div className="source-selection-toolbar">
+        <label className="check"><input ref={selectAll} type="checkbox" checked={allSelected}
+          onChange={event => setSelection(new Set(event.target.checked ? sourceIds : []))} />전체 선택</label>
+        <span className="subtle" aria-live="polite">{selected.size}/{sources.length}개 선택</span>
+      </div>
+      <div className="source-selection-items" role="group" aria-label="원문 발췌 목록" tabIndex={0}>
+        {sources.map(item => <label key={item.revision_id} className="check">
+          <input type="checkbox" name="sources" value={item.revision_id} checked={selected.has(item.revision_id)}
+            onChange={event => {
+              const next = new Set(selected);
+              if (event.target.checked) next.add(item.revision_id);
+              else next.delete(item.revision_id);
+              setSelection(next);
+            }} />
+          <span>{recommended.has(item.revision_id) && <strong>추천 · </strong>}{item.filename} · {sourceLabel(item.locator)} · {item.text.slice(0, 110)}</span>
+        </label>)}
+      </div>
+      {sources.length > SOURCE_LIMIT && <small className={selected.size > SOURCE_LIMIT ? 'error-text' : 'subtle'}>
+        한 요청에는 확인 사실의 출처를 포함해 원문 근거를 최대 {SOURCE_LIMIT}개 사용할 수 있습니다.
+      </small>}
+    </>}
+  </fieldset>;
+}
 
 export function GenerationPanel({ campaignId, request, content, draft, beforePreview, applyDraft, refreshKey, selectedQuestion }: {
   campaignId: string; request: RequestApi; content: ContentIndex; draft?: DraftDetail; beforePreview?: () => Promise<number>;
@@ -78,6 +118,16 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
   async function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const sourceIds = data.getAll('sources').map(Number);
+    const candidateIds = data.getAll('facts');
+    const references = new Set(sourceIds);
+    for (const fact of options?.facts ?? []) {
+      if (fact.confirmed && candidateIds.includes(fact.confirmed.id)) references.add(fact.confirmed.source.revision_id);
+    }
+    if (references.size > SOURCE_LIMIT) {
+      setError(`선택한 원문 근거가 ${references.size}개입니다. 확인 사실의 출처를 포함해 ${SOURCE_LIMIT}개 이하로 줄여 주세요.`);
+      return;
+    }
     setError('');
     setConsent('');
     setBusy(true);
@@ -85,8 +135,8 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
       if (beforePreview) await beforePreview();
       remember(await request<GenerationRun>(path, jsonRequest('POST', {
         purpose: draft ? 'draft' : 'question', provider: data.get('provider'), draft_id: draftId,
-        question: data.get('question') ?? '', candidate_ids: data.getAll('facts'),
-        source_ids: data.getAll('sources').map(Number), related_revision_id: Number(data.get('related')) || null,
+        question: data.get('question') ?? '', candidate_ids: candidateIds,
+        source_ids: sourceIds, related_revision_id: Number(data.get('related')) || null,
         include_memo: data.has('external_memo'),
         previous_request_id: continuation?.id ?? null,
       })));
@@ -169,13 +219,10 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
           <input type="checkbox" name="facts" value={item.confirmed!.id} defaultChecked={!external && !pressRequest && !continuation} />{item.label} · {item.confirmed!.value}{item.confirmed!.unit}
         </label>) : <p className="subtle">{external ? '사실표에서 확인했고 원문 발췌의 GPT 전송을 허용한 항목이 여기에 표시됩니다.' : '사실표에서 확인한 항목이 여기에 표시됩니다.'}</p>}
       </fieldset>
-      <details open={external || undefined}><summary>{pressRequest || external ? `원문 발췌 선택${recommended.size ? ` · 추천 ${recommended.size}개` : ''}` : '추가 원문 발췌 선택'}</summary><fieldset className="selection-list">
-        {sources.map(item => <label key={item.revision_id} className="check">
-          <input type="checkbox" name="sources" value={item.revision_id} defaultChecked={!external && recommended.has(item.revision_id)} />
-          <span>{recommended.has(item.revision_id) && <strong>추천 · </strong>}{item.filename} · {sourceLabel(item.locator)} · {item.text.slice(0, 110)}</span>
-        </label>)}
-        {sources.length === 0 && <p>{external ? 'GPT 전송을 허용한 발췌가 아직 없습니다.' : '교재 자료에서 검색 승인한 원문이 표시됩니다.'}</p>}
-      </fieldset></details>
+      <details open={external || undefined}>
+        <summary>{pressRequest || external ? `원문 발췌 선택${recommended.size ? ` · 추천 ${recommended.size}개` : ''}` : '추가 원문 발췌 선택'}</summary>
+        <SourceExcerptSelection sources={sources} recommended={recommended} external={external} />
+      </details>
       {external && restricted.length > 0 && <details open={sources.length === 0 || undefined}>
         <summary>{restrictedRecommendations.length ? '추천 발췌의 GPT 전송 권한' : '발췌의 GPT 전송 권한'}</summary>
         <p className="subtle">보낼 수 있는 발췌만 하나씩 허용하세요. 허용한 발췌는 위 목록에서 직접 선택할 수 있습니다.</p>

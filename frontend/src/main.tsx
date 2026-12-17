@@ -48,17 +48,6 @@ function App() {
 
   useEffect(refresh, []);
 
-  async function closeSession(csrfToken: string) {
-    try {
-      const response = await fetch('/api/session', {
-        method: 'DELETE', headers: { 'X-CSRF-Token': csrfToken },
-      });
-      setScreen({ state: response.ok || response.status === 401 ? 'disconnected' : 'error' });
-    } catch {
-      setScreen({ state: 'error' });
-    }
-  }
-
   return (
     <>
       <a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
@@ -85,7 +74,7 @@ function App() {
         {screen.state === 'ready' && <>
           {campaign && (campaignId === 'new' ? <NewCampaign request={request} />
             : campaignId ? <CampaignDetail id={campaignId} request={request} /> : <Campaigns request={request} />)}
-          {settings && <SettingsPage request={request} close={() => void closeSession(screen.csrfToken)} />}
+          {settings && <SettingsPage request={request} />}
           {!campaign && !settings && <WorkspaceHome request={request} />}
         </>}
       </main>
