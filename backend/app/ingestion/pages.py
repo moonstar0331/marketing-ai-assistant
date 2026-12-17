@@ -12,6 +12,10 @@ from .formats import PDF_LOCK, oriented_image, render_bitmap
 from .probe import ocr_probe
 from .text import chunks
 
+LONG_IMAGE_TILE_HEIGHT = 1200
+LONG_IMAGE_TILE_OVERLAP = 120
+LONG_IMAGE_MAX_TILES = 16
+
 
 def _image_box(points, width, height):
     xs, ys = zip(*points)
@@ -54,7 +58,7 @@ def _overlap(a, b):
     return cross / area if area else 0
 
 
-def _ocr_blocks(image: Image.Image, page: int, region=None, angle=0) -> list[dict]:
+def _ocr_blocks(image: Image.Image, page: int, region=None, angle=0, *, sparse=False) -> list[dict]:
     width, height = image.size
     region = region or [0, 0, 1, 1]
     left, top, right, bottom = (round(region[0] * width), round(region[1] * height), round(region[2] * width), round(region[3] * height))
@@ -62,14 +66,15 @@ def _ocr_blocks(image: Image.Image, page: int, region=None, angle=0) -> list[dic
         return []
     area = image.crop((left, top, right, bottom))
     grayscale = ImageOps.grayscale(area)
-    prepared = grayscale.point(lambda pixel: 255 if pixel >= 180 else 0)
+    prepared = grayscale if sparse else grayscale.point(lambda pixel: 255 if pixel >= 180 else 0)
     if angle:
         prepared = prepared.rotate(angle, expand=True)
     tessdata = os.environ.get("APP_TESSDATA_DIR")
     with tempfile.TemporaryDirectory() as temporary:
         path = Path(temporary) / "image.png"
         prepared.save(path)
-        report = ocr_probe(path, os.environ.get("APP_TESSERACT", "tesseract"), Path(tessdata) if tessdata else None)
+        report = ocr_probe(path, os.environ.get("APP_TESSERACT", "tesseract"), Path(tessdata) if tessdata else None,
+                           page_segmentation=11 if sparse else 6)
     lines = defaultdict(list)
     for word in report["words"]:
         lines[tuple(word["line"])].append(word)
@@ -112,8 +117,29 @@ def _page_ocr(image, page, rotation, region=None):
 
 def image_blocks(path: Path) -> list[dict]:
     image = oriented_image(path)
+    if image.height > 3000 and image.height >= 4 * image.width and image.width >= 160:
+        return _long_image_blocks(image)
     image.thumbnail((3000, 3000))
     return _ocr_blocks(image, 1)
+
+
+def _long_image_blocks(image: Image.Image) -> list[dict]:
+    step = LONG_IMAGE_TILE_HEIGHT - LONG_IMAGE_TILE_OVERLAP
+    max_height = LONG_IMAGE_TILE_HEIGHT + (LONG_IMAGE_MAX_TILES - 1) * step
+    image.thumbnail((3000, max_height))
+    height = image.height
+    result = []
+    for start in range(0, height - LONG_IMAGE_TILE_OVERLAP, step):
+        end = min(height, start + LONG_IMAGE_TILE_HEIGHT)
+        core_start = start + LONG_IMAGE_TILE_OVERLAP / 2 if start else 0
+        core_end = end - LONG_IMAGE_TILE_OVERLAP / 2 if end < height else height
+        region = [0, start / height, 1, end / height]
+        for block in _ocr_blocks(image, 1, region, sparse=True):
+            _, top, _, bottom = block["locator"]["box"]
+            center = (top + bottom) * height / 2
+            if core_start <= center < core_end:
+                result.append(block)
+    return sorted(result, key=lambda block: (block["locator"]["box"][1], block["locator"]["box"][0]))
 
 
 def _table_blocks(source, convert, page_number):

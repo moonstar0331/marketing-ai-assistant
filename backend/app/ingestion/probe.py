@@ -41,8 +41,8 @@ def pdf_alignment(path: Path, page_index: int, rectangle: list[float], output: P
     }
 
 
-def ocr_probe(image: Path, executable: str, tessdata_dir: Path | None = None) -> dict:
-    command = [executable, str(image), "stdout", "-l", "kor+eng", "--psm", "6"]
+def ocr_probe(image: Path, executable: str, tessdata_dir: Path | None = None, *, page_segmentation: int = 6) -> dict:
+    command = [executable, str(image), "stdout", "-l", "kor+eng", "--psm", str(page_segmentation)]
     if tessdata_dir is not None:
         command.extend(("--tessdata-dir", str(tessdata_dir)))
     command.extend(("-c", "tessedit_create_tsv=1"))
