@@ -1,12 +1,11 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
-import os
 from unittest.mock import patch
 
-from PIL import Image, ImageDraw
-
 from app.ingestion.pages import image_blocks
+from PIL import Image, ImageDraw
 
 
 class LongImageOCRTests(unittest.TestCase):
