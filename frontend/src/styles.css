@@ -215,7 +215,7 @@ small { font-size: .82rem; }
 .campaign-details { margin-bottom: 1rem; }
 .campaign-details .form-stack { margin-top: 0; }
 .workspace-menu { margin-bottom: 1.25rem; }
-.workflow-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; padding: .3rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.workflow-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; padding: .3rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
 .workflow-nav a, .workspace-subnav a { display: flex; align-items: center; justify-content: center; text-align: center; font-weight: 700; text-decoration: none; border-radius: .5rem; color: var(--ink-soft); }
 .workflow-nav a { min-height: 3rem; padding: .55rem .3rem; }
 .workflow-nav a:hover, .workspace-subnav a:hover { background: var(--card-alt); color: var(--ink); }
