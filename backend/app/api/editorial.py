@@ -127,8 +127,7 @@ def _work(catalog: Catalog, documents: Documents, facts: Facts, drafts: Drafts, 
                     suggestions.append({"campaign_id": campaign_id, "campaign": campaign["title"], "tab": "content", "channel": key,
                                         "title": f"{CHANNELS[key].name} 초안 작성", "related": latest["current_revision_id"],
                                         "note": f"{CHANNELS[latest['channel']].name} 참고"})
-        pending = ads.unresolved_overlaps(campaign_id)
-        if pending:
+        if campaign["ads_enabled"] and (pending := ads.unresolved_overlaps(campaign_id)):
             suggestions.append({"campaign_id": campaign_id, "campaign": campaign["title"], "tab": "ads",
                                 "title": "광고 집계 기준 선택", "note": f"겹치는 범위 {pending}곳은 선택 전까지 합산하지 않습니다."})
         for item in entries:

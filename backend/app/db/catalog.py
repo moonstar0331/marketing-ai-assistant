@@ -70,3 +70,13 @@ class Catalog:
         with transaction(self.database) as db:
             if not db.execute("UPDATE campaigns SET last_opened = ? WHERE id = ? AND deleted_at IS NULL", (now(), campaign_id)).rowcount:
                 raise KeyError(campaign_id)
+
+    def set_ads_enabled(self, campaign_id: str, enabled: bool) -> dict:
+        with transaction(self.database) as db:
+            changed = db.execute(
+                "UPDATE campaigns SET ads_enabled = ? WHERE id = ? AND deleted_at IS NULL AND quick = 0",
+                (enabled, campaign_id),
+            ).rowcount
+            if not changed:
+                raise KeyError(campaign_id)
+        return self.campaign(campaign_id)

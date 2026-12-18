@@ -43,12 +43,14 @@ class RecoveryTests(unittest.TestCase):
             campaign_path = f"/api/campaigns/{campaign}"
             draft = browser.post(f"{campaign_path}/content", headers=headers, json={"channel": "press"}).json()["id"]
             ads = f"{campaign_path}/ads"
+            browser.put(f"{ads}/settings", headers=headers, json={"enabled": True}).raise_for_status()
             file = browser.post(f"{ads}/samples/advertising.csv", headers=headers).json()
             inputs = {"sha": file["sha"], "filename": file["filename"], "options": {"currency": "KRW"}}
             preview = browser.post(f"{ads}/preview", headers=headers, json=inputs).json()
             confirmed = browser.post(f"{ads}/confirm", headers=headers,
                                      json={**inputs, "request_id": str(uuid.uuid4()), "fingerprint": preview["fingerprint"]})
             self.assertEqual(confirmed.status_code, 200)
+            browser.put(f"{ads}/settings", headers=headers, json={"enabled": False}).raise_for_status()
             source_files = browser.get(f"{campaign_path}/documents").json()
             original_version = source_files[0]["versions"][0]["id"]
             original_path = f"{campaign_path}/versions/{original_version}/original"
@@ -78,7 +80,8 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(browser.get("/api/session").status_code, 401)
             browser.cookies.clear()
             self.login(browser, target)
-            self.assertEqual(browser.get(campaign_path).json()["id"], campaign)
+            restored_campaign = browser.get(campaign_path).json()
+            self.assertEqual((restored_campaign["id"], restored_campaign["ads_enabled"]), (campaign, 0))
             self.assertEqual(browser.get(f"{campaign_path}/content/{draft}").status_code, 200)
             self.assertEqual(browser.get(f"{ads}/overview").json()["rows"], 4)
             restored_original = browser.get(original_path)

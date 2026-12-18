@@ -85,7 +85,7 @@ export function WorkspaceHome({ request }: { request: RequestApi }) {
     {!workspace && !error && <p role="status">작업을 불러오는 중입니다.</p>}
     {workspace && workspace.campaigns.length === 0 && <section className="spaced-section home-campaign-start" aria-labelledby="home-start-title">
       <h2 id="home-start-title">캠페인 관리</h2>
-      <p>캠페인을 만들면 교재 자료, 홍보 문구, 광고 성과를 한곳에서 관리할 수 있습니다.</p>
+      <p>캠페인을 만들면 교재 자료, 홍보 문구, 출시 일정을 한곳에서 관리할 수 있습니다.</p>
       <div className="actions">
         <a className="button primary" href="/campaigns/new">새 캠페인</a>
         <button disabled={loadingDemo} onClick={() => void demo()}>예시 캠페인 열기</button>

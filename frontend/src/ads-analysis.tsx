@@ -65,7 +65,9 @@ function FragmentRows(props: { group: Group; report: Analysis; onImprove?: Impro
   </>;
 }
 
-export function AdAnalysis({ campaignId, request, refresh }: { campaignId: string; request: RequestApi; refresh: number }) {
+export function AdAnalysis({ campaignId, request, refresh, canImprove }: {
+  campaignId: string; request: RequestApi; refresh: number; canImprove: boolean;
+}) {
   const [overviewResult, setOverviewResult] = useState<Result<Overview>>();
   const [mode, setMode] = useState<'weekly' | 'custom'>('weekly');
   const [scope, setScope] = useState<Scope>('campaign');
@@ -154,10 +156,10 @@ export function AdAnalysis({ campaignId, request, refresh }: { campaignId: strin
       {reportUrl && !currentReport && <p role="status">광고 성과를 불러오는 중입니다.</p>}
       {report && 'empty' in report && !report.empty && <>
         <Report title="주간 요약 — 전체" report={report.overall} />
-        <Report title="소재별" report={report.by_creative} onImprove={(group, report) => void improve(group, report)} />
+        <Report title="소재별" report={report.by_creative} onImprove={canImprove ? improve : undefined} />
         <Report title="채널별" report={report.by_channel} />
       </>}
-      {report && !('empty' in report) && <Report title="기간 비교" report={report} onImprove={(group, report) => void improve(group, report)} />}
+      {report && !('empty' in report) && <Report title="기간 비교" report={report} onImprove={canImprove ? improve : undefined} />}
     </section>
   );
 }

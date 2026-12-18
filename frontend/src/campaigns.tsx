@@ -121,6 +121,7 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [showDetails, setShowDetails] = useState(false);
+  const [saving, setSaving] = useState(false);
   const url = new URLSearchParams(window.location.search);
   const requested = url.get('tab');
   const tab = [...preparation, ...steps].some(item => item.key === requested) ? requested : 'documents';
@@ -135,6 +136,7 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
     event.preventDefault();
     setError('');
     setMessage('');
+    setSaving(true);
     const fields = new FormData(event.currentTarget);
     try {
       const updated = await request<Campaign>(campaignApi(id), jsonRequest('PATCH', {
@@ -144,6 +146,19 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
       setShowDetails(false);
       setMessage('캠페인 정보를 저장했습니다.');
     } catch (error) { setError(errorMessage(error)); }
+    finally { setSaving(false); }
+  }
+
+  async function changeAdsUsage(enabled: boolean) {
+    setError('');
+    setMessage('');
+    setSaving(true);
+    try {
+      const updated = await request<Campaign>(`${campaignApi(id)}/ads/settings`, jsonRequest('PUT', { enabled }));
+      setCampaign(updated);
+      setMessage(enabled ? '이 캠페인의 광고 성과를 켰습니다.' : '광고 성과를 껐습니다. 저장한 성과는 조회할 수 있습니다.');
+    } catch (error) { setError(errorMessage(error)); }
+    finally { setSaving(false); }
   }
 
   if (!campaign) return error ? <>
@@ -163,25 +178,36 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
         <div className="actions">
           <a className="button ghost" href={`/gpt?${new URLSearchParams({ campaign: id })}`}>GPT 작업실</a>
           <button className="ghost" aria-expanded={showDetails} aria-controls="campaign-details"
-            onClick={() => setShowDetails(value => !value)}>일정·메모</button>
+            onClick={() => setShowDetails(value => !value)}>캠페인 설정</button>
         </div>
       </div>
-      <section id="campaign-details" className="campaign-details" aria-label="캠페인 일정과 메모" hidden={!showDetails}>
+      <section id="campaign-details" className="campaign-details" aria-label="캠페인 설정" hidden={!showDetails}>
         <form className="form-stack" onSubmit={update}>
           <div className="form-row">
             <label>캠페인명<input name="title" required maxLength={160} defaultValue={campaign.title} /></label>
             <label>자료 마감<input name="deadline" type="date" defaultValue={campaign.deadline ?? ''} /></label>
           </div>
           <label>메모<textarea name="notes" rows={3} maxLength={5000} defaultValue={campaign.notes} /></label>
-          <button>정보 저장</button>
+          <button disabled={saving}>정보 저장</button>
         </form>
         {campaign.notes && <ExternalPermission key={campaign.notes} campaignId={id} request={request} kind="memo" label="저장한 메모" />}
+        <div className="campaign-option">
+          <h3>광고 성과 <span className="chip">{campaign.ads_enabled ? '사용 중' : '미사용'}</span></h3>
+          <p className="subtle">성과 자료가 있는 캠페인에서 선택해 사용합니다. 끈 뒤에도 기존 기록을 볼 수 있습니다.</p>
+          <div className="actions">
+            <button type="button" disabled={saving} onClick={() => void changeAdsUsage(!campaign.ads_enabled)}>
+              {campaign.ads_enabled ? '광고 성과 끄기' : '광고 성과 켜기'}
+            </button>
+            {!campaign.ads_enabled && <a className="button ghost" href={link('ads')}>광고 성과 기록 보기</a>}
+          </div>
+        </div>
       </section>
       {message && <p role="status">{message}</p>}
       <AlertModal message={error} />
       <div className="workspace-menu">
         <nav className="workflow-nav" aria-label="캠페인 단계">
-          {steps.map(item => <a key={item.key} href={link(item.key)} aria-current={stage === item.key ? 'step' : undefined}>{item.label}</a>)}
+          {steps.filter(item => item.key !== 'ads' || campaign.ads_enabled).map(item =>
+            <a key={item.key} href={link(item.key)} aria-current={stage === item.key ? 'step' : undefined}>{item.label}</a>)}
         </nav>
         {stage === 'documents' && <nav className="workspace-subnav" aria-label="자료 준비 메뉴">
           {preparation.map(item => <a key={item.key} href={link(item.key)} aria-current={tab === item.key ? 'page' : undefined}>{item.label}</a>)}
@@ -193,7 +219,7 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
         {tab === 'facts' && <FactsPanel campaignId={id} request={request} />}
         {tab === 'proposals' && <CampaignProposals campaignId={id} request={request} />}
         {tab === 'content' && <DraftsPanel campaignId={id} request={request} />}
-        {tab === 'ads' && <AdsPanel campaignId={id} request={request} />}
+        {tab === 'ads' && <AdsPanel campaignId={id} request={request} enabled={Boolean(campaign.ads_enabled)} />}
       </div>
     </div>
   );

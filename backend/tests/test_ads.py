@@ -37,11 +37,15 @@ class AdsTests(unittest.TestCase):
         self.headers["X-CSRF-Token"] = self.client.post("/api/session", headers=self.headers, json={"ticket": ticket}).json()["csrfToken"]
         self.campaign = self.call("POST", "/api/campaigns", {"book_title": "한걸음 수학", "edition": "2026년판", "title": "광고 검증"}, 201)["id"]
         self.path = f"/api/campaigns/{self.campaign}/ads"
+        self.enable_ads()
 
     def call(self, method, path, body=None, code=200, **kwargs):
         response = self.client.request(method, path, json=body, headers=self.headers, **kwargs)
         self.assertEqual(response.status_code, code, response.text)
         return response.json() if response.content else None
+
+    def enable_ads(self):
+        self.call("PUT", self.path + "/settings", {"enabled": True})
 
     def upload(self, name, data=None):
         content = data if data is not None else sample_bytes(name)
@@ -279,6 +283,7 @@ class AdsTests(unittest.TestCase):
 
         second = self.call("POST", "/api/campaigns", {"book_title": "한걸음 수학", "edition": "2026년판", "title": "두 번째 캠페인"}, 201)["id"]
         self.path = f"/api/campaigns/{second}/ads"
+        self.enable_ads()
         self.assertEqual(self.call("GET", self.path + "/overview?scope=book")["rows"], 4)
         self.confirm("advertising-duplicate.csv")
         self.assertEqual(self.group("BANNER-A")["summary"]["totals"], BASELINE)
@@ -304,6 +309,7 @@ class AdsTests(unittest.TestCase):
 
         second = self.call("POST", "/api/campaigns", {"book_title": "한걸음 수학", "edition": "2026년판", "title": "두 번째 캠페인"}, 201)["id"]
         self.path = f"/api/campaigns/{second}/ads"
+        self.enable_ads()
         self.confirm("accounts-cp949.csv", naver, data=text.encode("cp949"))
         self.assertEqual(self.group("A", self.week(scope="book"))["summary"]["totals"]["impressions"], 600)
 
@@ -311,6 +317,7 @@ class AdsTests(unittest.TestCase):
         self.confirm("advertising.csv")
         second = self.call("POST", "/api/campaigns", {"book_title": "한걸음 수학", "edition": "2026년판", "title": "두 번째 캠페인"}, 201)["id"]
         self.path = f"/api/campaigns/{second}/ads"
+        self.enable_ads()
         self.confirm("advertising-duplicate.csv")
         self.confirm("advertising.xlsx", {"sheet": "기간 집계"})
         self.assertEqual(self.group("BANNER-A", self.week(scope="book"))["status"], "pending")
@@ -345,11 +352,50 @@ class AdsTests(unittest.TestCase):
         self.call("POST", self.path + "/samples/advertising.csv", None, 409)
         demo = self.call("POST", "/api/demo", None, 201)["id"]
         demo_path = f"/api/campaigns/{demo}/ads"
+        self.assertEqual(self.call("GET", demo_path + "/samples"), [])
+        self.call("PUT", demo_path + "/settings", {"enabled": True})
         self.assertEqual([item["name"] for item in self.call("GET", demo_path + "/samples")], list(SAMPLES))
         self.call("POST", demo_path + "/samples/unknown.csv", None, 404)
         loaded = self.call("POST", demo_path + "/samples/advertising-updated.csv", None, 201)
         preview = self.call("POST", demo_path + "/preview", {**loaded, "options": {"currency": "KRW"}})
         self.assertEqual(preview["counts"]["add"], 4)
+
+    def test_ads_opt_in_hides_reminders_and_preserves_records_and_draft_references(self):
+        other = self.call("POST", "/api/campaigns", {
+            "book_title": "다른 교재", "edition": "초판", "title": "광고 없이 출간",
+        }, 201)
+        self.assertEqual(other["ads_enabled"], 0)
+        off_path = f"/api/campaigns/{other['id']}/ads"
+        denied = self.client.post(off_path + "/files", headers=self.headers, files={"file": ("advertising.csv", sample_bytes("advertising.csv"))})
+        self.assertEqual(denied.status_code, 409)
+
+        self.confirm("advertising.csv")
+        improve = {"label": "BANNER-A", "currency": "KRW", "conversion_definition": "구매 완료", **WEEK}
+        draft = self.call("POST", self.path + "/improve", improve, 201)
+        draft_path = f"/api/campaigns/{self.campaign}/content/{draft['id']}"
+        self.confirm("advertising.xlsx", {"sheet": "기간 집계"})
+        overlap = self.call("GET", self.path + "/overlaps")[0]
+        history = self.call("GET", self.path + "/imports")
+        overview = self.call("GET", self.path + "/overview")
+        analysis = self.week()
+        preview = self.body("advertising-duplicate.csv")
+
+        def ad_reminders():
+            return [item["campaign_id"] for item in self.call("GET", "/api/workspace")["suggestions"] if item["tab"] == "ads"]
+
+        self.assertEqual(ad_reminders(), [self.campaign])
+        self.assertEqual(self.call("PUT", self.path + "/settings", {"enabled": False})["ads_enabled"], 0)
+        self.assertEqual(ad_reminders(), [])
+        self.assertEqual(self.call("GET", self.path + "/imports"), history)
+        self.assertEqual(self.call("GET", self.path + "/overview"), overview)
+        self.assertEqual(self.week(), analysis)
+        self.assertEqual(self.call("GET", draft_path)["ad_context"], draft["ad_context"])
+        self.call("POST", self.path + "/confirm", preview, 409)
+        self.call("POST", self.path + "/overlaps", {"key": overlap["key"], "basis": "period"}, 409)
+        self.call("POST", self.path + "/improve", improve, 409)
+        self.enable_ads()
+        self.assertEqual(ad_reminders(), [self.campaign])
+        self.assertEqual(self.call("GET", self.path + "/imports"), history)
 
     def test_generated_fixtures_match_the_demo_samples(self):
         generated = ROOT / "fixtures" / "generated"
@@ -449,7 +495,7 @@ class AdsMigrationTests(unittest.TestCase):
         database.initialize(path)
         with connection(path) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], database.SCHEMA_VERSION)
-            self.assertEqual(db.execute("SELECT title FROM campaigns").fetchone()[0], "기존 캠페인")
+            self.assertEqual(tuple(db.execute("SELECT title, ads_enabled FROM campaigns").fetchone()), ("기존 캠페인", 0))
             self.assertEqual(db.execute("SELECT count(*) FROM ad_rows").fetchone()[0], 0)
         database.initialize(path)  # idempotent
 
@@ -473,6 +519,7 @@ class AdsMigrationTests(unittest.TestCase):
                          VALUES (1, 'i', 2, 'add', '{"clicks":"10"}', '{}', 'now')""")
         database.initialize(path)
         with connection(path) as db:
+            self.assertEqual(db.execute("SELECT ads_enabled FROM campaigns WHERE id = 'c'").fetchone()[0], 1)
             row = db.execute("SELECT * FROM ad_rows").fetchone()
             self.assertEqual((row["id"], row["account"], row["clicks"]), (1, "", "10"))
             self.assertEqual(json.loads(row["row_key"]), ["media", "네이버", "", "row-1"])

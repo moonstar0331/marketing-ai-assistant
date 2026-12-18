@@ -57,6 +57,10 @@ class Choice(BaseModel):
     keep: list[Annotated[int, Field(gt=0)]] | None = Field(default=None, max_length=500)
 
 
+class AdsSettings(BaseModel):
+    enabled: bool
+
+
 class Improve(BaseModel):
     label: Annotated[str, StringConstraints(min_length=1, max_length=300)]
     group_by: Literal["creative", "channel", "edition", "all"] = "creative"
@@ -76,9 +80,14 @@ def ads_router(catalog: Catalog, ads: Ads, access) -> APIRouter:
         catalog.campaign(campaign_id)
         return campaign_id
 
+    @router.put("/settings")
+    def settings(campaign_id: str, data: AdsSettings):
+        return catalog.set_ads_enabled(campaign_id, data.enabled)
+
     @router.get("/samples")
     def samples(campaign_id: str):
-        return ads.samples() if catalog.campaign(campaign_id)["is_demo"] else []
+        campaign = catalog.campaign(campaign_id)
+        return ads.samples() if campaign["is_demo"] and campaign["ads_enabled"] else []
 
     @router.post("/samples/{name}", status_code=201)
     def sample(campaign_id: str, name: str):
@@ -88,7 +97,7 @@ def ads_router(catalog: Catalog, ads: Ads, access) -> APIRouter:
 
     @router.post("/files", status_code=201)
     async def upload(campaign_id: str, request: Request):
-        known(campaign_id)
+        await run_in_threadpool(ads.require_enabled, campaign_id)
         if not request.headers.get("content-type", "").lower().startswith("multipart/form-data;"):
             raise HTTPException(status_code=415, detail="광고 파일을 선택해 주세요.")
         async with request.form(max_files=1, max_fields=0) as form:

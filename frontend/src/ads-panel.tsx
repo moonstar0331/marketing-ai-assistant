@@ -12,7 +12,7 @@ const adViews = [
 ] as const;
 type AdView = typeof adViews[number]['key'];
 
-export function AdsPanel({ campaignId, request }: { campaignId: string; request: RequestApi }) {
+export function AdsPanel({ campaignId, request, enabled }: { campaignId: string; request: RequestApi; enabled: boolean }) {
   const [samples, setSamples] = useState<{ name: string; label: string }[]>([]);
   const [overlaps, setOverlaps] = useState<Overlap[]>([]);
   const [imports, setImports] = useState<ImportRecord[]>([]);
@@ -23,32 +23,45 @@ export function AdsPanel({ campaignId, request }: { campaignId: string; request:
   const path = `${campaignApi(campaignId)}/ads`;
 
   useEffect(() => {
-    void request<{ name: string; label: string }[]>(`${path}/samples`).then(setSamples).catch(failure => setError(errorMessage(failure)));
-  }, [path, request]);
+    if (!enabled) return;
+    const controller = new AbortController();
+    void request<{ name: string; label: string }[]>(`${path}/samples`, { signal: controller.signal })
+      .then(items => { if (!controller.signal.aborted) setSamples(items); })
+      .catch(failure => { if (!controller.signal.aborted) setError(errorMessage(failure)); });
+    return () => controller.abort();
+  }, [path, request, enabled]);
   useEffect(() => {
-    void Promise.all([request<Overlap[]>(`${path}/overlaps`), request<ImportRecord[]>(`${path}/imports`)])
-      .then(([found, history]) => { setOverlaps(found); setImports(history); })
-      .catch(failure => setError(errorMessage(failure)))
-      .finally(() => setLoading(false));
-  }, [path, request, version]);
+    const controller = new AbortController();
+    const init = { signal: controller.signal };
+    const overlapRequest = enabled ? request<Overlap[]>(`${path}/overlaps`, init) : Promise.resolve([]);
+    void Promise.all([overlapRequest, request<ImportRecord[]>(`${path}/imports`, init)])
+      .then(([found, history]) => {
+        if (!controller.signal.aborted) { setOverlaps(found); setImports(history); }
+      })
+      .catch(failure => { if (!controller.signal.aborted) setError(errorMessage(failure)); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [path, request, version, enabled]);
 
-  const view = selection ?? (imports.length ? 'results' : 'import');
+  const views = enabled ? adViews : adViews.filter(item => item.key !== 'import');
+  const view = selection && views.some(item => item.key === selection) ? selection : enabled && !imports.length ? 'import' : 'results';
   const changed = useCallback(() => setVersion(value => value + 1), []);
   const unresolved = overlaps.some(item => item.state !== 'resolved');
   if (loading) return <p role="status">광고 성과를 불러오는 중입니다.</p>;
   return <>
-    <ViewSwitch label="광고 성과 메뉴" views={adViews} current={view} onChange={setSelection} />
+    {!enabled && <p role="status">광고 성과 미사용 상태입니다. 저장된 기록은 조회할 수 있습니다. 파일을 추가하려면 캠페인 설정에서 켜 주세요.</p>}
+    <ViewSwitch label="광고 성과 메뉴" views={views} current={view} onChange={setSelection} />
     <AlertModal message={error} />
-    <div className="task-panel" hidden={view !== 'import'}>
+    {enabled && <div className="task-panel" hidden={view !== 'import'}>
       <AdImport campaignId={campaignId} request={request} samples={samples} onImported={() => {
         setSelection('import');
         changed();
       }} onViewResults={() => setSelection('results')} />
-    </div>
+    </div>}
     <div className="task-panel" hidden={view !== 'results'}>
-      {unresolved && <AdOverlaps campaignId={campaignId} request={request} overlaps={overlaps} onChanged={changed} />}
-      <AdAnalysis campaignId={campaignId} request={request} refresh={version} />
-      {!unresolved && overlaps.length > 0 && <details className="context-disclosure">
+      {enabled && unresolved && <AdOverlaps campaignId={campaignId} request={request} overlaps={overlaps} onChanged={changed} />}
+      <AdAnalysis campaignId={campaignId} request={request} refresh={version} canImprove={enabled} />
+      {enabled && !unresolved && overlaps.length > 0 && <details className="context-disclosure">
         <summary>겹치는 기간과 집계 기준</summary>
         <AdOverlaps campaignId={campaignId} request={request} overlaps={overlaps} onChanged={changed} />
       </details>}

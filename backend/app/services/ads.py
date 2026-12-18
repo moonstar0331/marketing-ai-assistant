@@ -63,6 +63,22 @@ class Ads:
         self.database = workspace.database
         self.drafts = drafts
 
+    @staticmethod
+    def _require_enabled(db, campaign_id: str):
+        campaign = db.execute(
+            "SELECT ads_enabled, is_demo FROM campaigns WHERE id = ? AND deleted_at IS NULL AND quick = 0",
+            (campaign_id,),
+        ).fetchone()
+        if campaign is None:
+            raise KeyError(campaign_id)
+        if not campaign["ads_enabled"]:
+            raise Conflict("광고 성과를 사용하려면 캠페인 설정에서 켜 주세요.")
+        return campaign
+
+    def require_enabled(self, campaign_id: str):
+        with connection(self.database) as db:
+            self._require_enabled(db, campaign_id)
+
     # ---- files ---------------------------------------------------------------------------------------------------
     def register(self, stream, filename: str) -> dict:
         sha, size = self.workspace.store_original(stream, max_bytes=MAX_AD_FILE_BYTES)
@@ -74,9 +90,7 @@ class Ads:
 
     def register_sample(self, campaign_id: str, name: str) -> dict:
         with connection(self.database) as db:
-            campaign = db.execute("SELECT is_demo FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone()
-        if campaign is None:
-            raise KeyError(campaign_id)
+            campaign = self._require_enabled(db, campaign_id)
         if not campaign["is_demo"]:
             raise Conflict("가상 교재 데모 캠페인에서만 샘플 광고 파일을 사용할 수 있습니다.")
         return self.register(io.BytesIO(sample_bytes(name)), name)
@@ -181,13 +195,13 @@ class Ads:
 
     def preview(self, campaign_id: str, sha: str, filename: str, options: dict) -> dict:
         """Read-only: nothing here writes to the database."""
+        self.require_enabled(campaign_id)
         table, mapping, profile = self._load(sha, filename, options)
         problems = self._mapping_problems(mapping, profile)
         parsed = [] if problems else normalise(table, mapping, profile)
         with connection(self.database) as db:
             db.execute("BEGIN")
-            if db.execute("SELECT 1 FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone() is None:
-                raise KeyError(campaign_id)
+            self._require_enabled(db, campaign_id)
             entries = self._classify(db, campaign_id, parsed, profile)
             known = db.execute("SELECT filename, created_at FROM ad_imports WHERE campaign_id = ? AND file_sha = ? ORDER BY created_at DESC LIMIT 1",
                                (campaign_id, sha)).fetchone()
@@ -220,6 +234,7 @@ class Ads:
     # ---- confirmation ------------------------------------------------------------------------------------------------
     def confirm(self, campaign_id: str, sha: str, filename: str, options: dict, update_keys: list[str], *,
                 fingerprint: str, request_id: str) -> dict:
+        self.require_enabled(campaign_id)
         table, mapping, profile = self._load(sha, filename, options)
         problems = self._mapping_problems(mapping, profile)
         if problems:
@@ -231,8 +246,7 @@ class Ads:
         selected = set(update_keys)
         confirmation = _digest((filename, mapping, profile, table.sheet, table.encoding, table.delimiter, fingerprint, sorted(selected)))
         with transaction(self.database) as db:  # all rows or none: a failure rolls the whole import back
-            if db.execute("SELECT 1 FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone() is None:
-                raise KeyError(campaign_id)
+            self._require_enabled(db, campaign_id)
             done = db.execute("SELECT * FROM ad_imports WHERE id = ?", (import_id,)).fetchone()
             if done is not None:  # the same confirmation retried after a lost response: report the stored outcome
                 if (done["campaign_id"] != campaign_id or done["file_sha"] != sha
@@ -363,6 +377,7 @@ class Ads:
         return result
 
     def choose(self, campaign_id: str, key: str, basis: str, keep: list[int] | None = None) -> list[dict]:
+        self.require_enabled(campaign_id)
         found = {item["key"]: item for item in self.overlaps(campaign_id)}
         if key not in found or basis not in found[key]["options"]:
             raise Conflict("선택할 수 있는 겹침 범위나 집계 기준이 아닙니다. 화면을 새로 고쳐 주세요.")
@@ -379,6 +394,7 @@ class Ads:
                 raise Conflict("고른 행끼리도 기간이 겹칩니다. 겹치지 않는 행만 골라 주세요.")
             stored = json.dumps({"keep": sorted(row["id"] for row in chosen), "seen": sorted(row["id"] for row in item["rows"])})
         with transaction(self.database) as db:
+            self._require_enabled(db, campaign_id)
             db.execute("INSERT INTO ad_overlap_choices (campaign_id, cluster_key, basis, keep_rows, created_at) VALUES (?, ?, ?, ?, ?) "
                        "ON CONFLICT(campaign_id, cluster_key) DO UPDATE SET basis = excluded.basis, keep_rows = excluded.keep_rows, "
                        "created_at = excluded.created_at",
@@ -591,6 +607,7 @@ class Ads:
     # ---- follow-up writing -----------------------------------------------------------------------------------------------
     def improve(self, campaign_id: str, *, label: str, group_by: str, currency: str, conversion_definition: str, start: str, end: str,
                 compare_start: str | None, compare_end: str | None, scope: str) -> dict:
+        self.require_enabled(campaign_id)
         report = self.analysis(campaign_id, start=start, end=end, compare_start=compare_start, compare_end=compare_end,
                                group_by=group_by, scope=scope)
         group = next((item for item in report["groups"] if (item["label"], item["currency"], item["conversion_definition"])
@@ -606,8 +623,7 @@ class Ads:
         title = group["creatives"][0] if len(group["creatives"]) == 1 else label
         draft_id = str(uuid4())
         with transaction(self.database) as db:
-            if db.execute("SELECT 1 FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone() is None:
-                raise KeyError(campaign_id)
+            self._require_enabled(db, campaign_id)
             db.execute("INSERT INTO drafts (id, campaign_id, channel, created_at) VALUES (?, ?, ?, ?)", (draft_id, campaign_id, "ad", now()))
             self.drafts.append(db, self.drafts.get_row(db, campaign_id, draft_id), {**dict.fromkeys(template.fields, ""), "title": title},
                                {"limits": template.limits, "blocked": DEFAULT_BLOCKED}, [], f"광고 성과 분석에서 시작 — {label} ({start}~{end})")
