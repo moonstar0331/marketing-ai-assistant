@@ -1,13 +1,16 @@
+import io
 import re
 import unicodedata
 from collections import Counter, defaultdict
 from itertools import islice, zip_longest
+from zipfile import ZIP_DEFLATED, ZipFile
 
+from app.book_metadata import IDENTITY_FIELDS, LAUNCH_FIELDS
 from app.db.database import connection, transaction
 from app.db.documents import Conflict
 from app.services.channels import CHANNELS, PRESS_REQUEST
 from app.services.followups import compact
-from app.services.generation import PENDING
+from app.services.generation import PENDING, selected_result
 from app.services.press_requests import (DETAILS, EXERCISE, PRESS_SOURCE_LIMIT, TOPICS, detailed_press_sources,
                                          garbled_text, recommended_press_sources)
 from app.services.search import SOURCE_ROWS, evidence_hit
@@ -23,6 +26,7 @@ TOKEN = re.compile(r"[가-힣]{2,}|[A-Za-z][A-Za-z0-9-]{1,}")
 PARTICLE = re.compile(r"(?:입니다|합니다|됩니다|에서|으로|에게|까지|부터|처럼|만을|이란|과의|와의|에|의|은|는|이|가|를|을|과|와|도|로)$")
 STOP = set("교재 자료 파일 소개 안내 내용 아래 이번 다음 통해 통해서 위한 하고 하는 있으며 경우 선택 사용 확인 학생들이 대상 책소개 그리고 또한 에서 다음과 입니다".split())
 GUIDED_SOURCE_LIMIT = 7
+REQUEST_DETAILS = ("department", "contact", "press_schedule", "attachments", "asset_note")
 
 
 def _key_terms(excerpts, limit):
@@ -101,7 +105,7 @@ class CampaignWorkflow:
                              WHERE w.campaign_id = ? AND w.channel = ? AND d.deleted_at IS NULL""",
                           (campaign_id, channel)).fetchone()
 
-    def proposals(self, campaign_id):
+    def proposals(self, campaign_id, launch_package=False):
         with connection(self.database) as db:
             self._campaign(db, campaign_id)
             items = []
@@ -110,6 +114,8 @@ class CampaignWorkflow:
                 run = previous = None
                 if draft:
                     query = "SELECT id FROM generation_requests WHERE draft_id = ? AND json_extract(context, '$.workflow') = 1"
+                    if launch_package:
+                        query += " AND json_extract(context, '$.launch_package') = 1"
                     last = db.execute(query + " ORDER BY rowid DESC LIMIT 1", (draft["id"],)).fetchone()
                     if last:
                         run = self.generation.row(db, campaign_id, last["id"])
@@ -122,11 +128,40 @@ class CampaignWorkflow:
                               "revision_id": draft["current_revision_id"] if draft else None})
             return items
 
-    def preview(self, campaign_id, channels, provider, source_ids, authorize_sources):
-        if len(source_ids) > GUIDED_SOURCE_LIMIT and (provider != "openai" or PRESS_REQUEST not in channels):
-            raise Conflict(f"사용할 원문을 {GUIDED_SOURCE_LIMIT}개 이하로 선택해 주세요.")
+    def launch_context(self, campaign_id):
+        with connection(self.database) as db:
+            return self._launch_context(db, campaign_id)
+
+    def _launch_context(self, db, campaign_id):
+        if not self._campaign(db, campaign_id)["quick"]:
+            raise KeyError(campaign_id)
+        payload = self.generation.facts.inspect(campaign_id, db)
+        facts = [row for row in payload["facts"] if row["field"] in LAUNCH_FIELDS]
+        confirmed_sources = {row["confirmed"]["source"]["revision_id"] for row in facts if row["confirmed"]}
+        differing_sources = {item["source"]["revision_id"] for row in facts if row["field"] in {"items", "release"}
+                             for item in row["candidates"] if item.get("differs")} - confirmed_sources
+        return {"facts": facts, "excluded_source_ids": sorted(differing_sources.union(payload["excluded_source_ids"])),
+                "identity_unresolved": any(row["selection_required"] for row in facts if row["field"] in IDENTITY_FIELDS)}
+
+    def _package_sources(self, db, campaign_id, source_ids):
+        launch = self._launch_context(db, campaign_id)
+        confirmed = [row["confirmed"] for row in launch["facts"] if row["confirmed"]]
+        if launch["identity_unresolved"] or not confirmed:
+            raise Conflict("교재 정보에서 이번 작업의 교재명·판본과 사용할 사실을 먼저 확인해 주세요.")
+        ids = list(dict.fromkeys([*(item["source"]["revision_id"] for item in confirmed), *source_ids]))
+        if set(ids).intersection(launch["excluded_source_ids"]):
+            raise Conflict("다른 교재·판본 또는 확정값과 다른 원문이 포함되었습니다. 교재 정보와 원문 선택을 다시 확인해 주세요.")
+        return ids, [item["id"] for item in confirmed]
+
+    def preview(self, campaign_id, channels, provider, source_ids, authorize_sources, launch_package=False):
         with transaction(self.database) as db:
             self._campaign(db, campaign_id)
+            facts = None
+            if launch_package:
+                source_ids, facts = self._package_sources(db, campaign_id, source_ids)
+            limit = PRESS_SOURCE_LIMIT if provider == "openai" and PRESS_REQUEST in channels else GUIDED_SOURCE_LIMIT
+            if len(source_ids) > limit:
+                raise Conflict(f"사용할 원문을 {limit}개 이하로 선택해 주세요.")
             sources = {item["revision_id"]: item for item in self._sources(db, campaign_id) if item["revision_id"] in source_ids}
             if set(source_ids) - sources.keys():
                 raise Conflict("선택한 발췌가 변경되었습니다. 최신 자료에서 다시 선택해 주세요.")
@@ -142,7 +177,8 @@ class CampaignWorkflow:
                 self.generation.external.require_sources(db, source_ids)
             elif not authorize_sources and any(not item["approved"] for item in sources.values()):
                 raise Conflict("선택한 발췌를 초안 근거로 사용해도 되는지 확인해 주세요.")
-            facts = self._fact_ids(db, campaign_id, source_ids)
+            if facts is None:
+                facts = self._fact_ids(db, campaign_id, source_ids)
             for channel in dict.fromkeys(channels):
                 draft = self._linked_draft(db, campaign_id, channel)
                 if draft:
@@ -154,8 +190,8 @@ class CampaignWorkflow:
                                   ON CONFLICT(campaign_id, channel) DO UPDATE SET draft_id = excluded.draft_id""",
                                (campaign_id, channel, draft_id))
                 self.generation.preview(campaign_id, "draft", provider, draft_id, DIRECTIONS[channel], facts, source_ids,
-                                        None, workflow=True, db=db)
-        return self.proposals(campaign_id)
+                                        None, workflow=True, launch_package=launch_package, db=db)
+        return self.proposals(campaign_id, launch_package)
 
     def feedback(self, campaign_id, channel, request_id, feedback, variant_index=None):
         with transaction(self.database) as db:
@@ -165,9 +201,14 @@ class CampaignWorkflow:
                 raise Conflict("이 문구에서 완료한 제안을 골라 주세요.")
             self._replace_preview(db, draft["id"])
             source_ids = [item["revision_id"] for item in run["context"]["sources"]]
-            return self.generation.preview(campaign_id, "draft", run["provider"], draft["id"], feedback,
-                                           self._fact_ids(db, campaign_id, source_ids), source_ids, None,
-                                           revised_from=request_id, revised_variant=variant_index, workflow=True, db=db)
+            package = bool(run["context"].get("launch_package")) and bool(self._campaign(db, campaign_id)["quick"])
+            if package:
+                source_ids, facts = self._package_sources(db, campaign_id, source_ids)
+            else:
+                facts = self._fact_ids(db, campaign_id, source_ids)
+            return self.generation.preview(campaign_id, "draft", run["provider"], draft["id"], feedback, facts,
+                                           source_ids, None, revised_from=request_id, revised_variant=variant_index,
+                                           workflow=True, launch_package=package, db=db)
 
     def download_proposal(self, campaign_id, request_id):
         with connection(self.database) as db:
@@ -180,16 +221,68 @@ class CampaignWorkflow:
                 raise Conflict("작성이 완료된 보도자료 요청서 또는 보도자료 초안을 골라 주세요.")
             return self.drafts.proposal_docx(channel, run["result"]["fields"])
 
-    def start(self, campaign_id, requests):
+    def launch_defaults(self):
+        with connection(self.database) as db:
+            row = db.execute("SELECT department, contact FROM launch_defaults WHERE id = 1").fetchone()
+            return dict(row) if row else {"department": "", "contact": ""}
+
+    def save_launch_defaults(self, department, contact):
+        with transaction(self.database) as db:
+            db.execute("""INSERT INTO launch_defaults VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE
+                          SET department = excluded.department, contact = excluded.contact""", (department, contact))
+        return {"department": department, "contact": contact}
+
+    def download_launch(self, campaign_id, choices, details):
+        with connection(self.database) as db:
+            _, fact_ids = self._package_sources(db, campaign_id, [])
+            files = {}
+            for choice in choices:
+                run = self.generation.row(db, campaign_id, choice.id)
+                context = run["context"]
+                channel = context["channel"]
+                if (run["status"] != "succeeded" or not context.get("launch_package") or channel not in WORKFLOW_CHANNELS
+                        or {fact["id"] for fact in context["facts"]} != set(fact_ids)):
+                    raise Conflict("현재 확정 사실을 사용해 완료한 출간 홍보 제안을 선택해 주세요.")
+                filename = CHANNELS[channel].name
+                if channel in {PRESS_REQUEST, "press"}:
+                    result = selected_result(run["result"], choice.variant_index)["fields"]
+                    fields = dict(result)
+                    if channel == PRESS_REQUEST:
+                        fields.update({key: details[key] or ("확인 필요" if key != "asset_note" else "") for key in REQUEST_DETAILS})
+                    filename += ".docx"
+                    data = self.drafts.proposal_docx(channel, fields)
+                else:
+                    if run["result"].get("variants") and choice.variant_index is None:
+                        raise Conflict("내려받을 배너 후보를 선택해 주세요.")
+                    data = (selected_result(run["result"], choice.variant_index)["fields"]["copy"] + "\n").encode("utf-8-sig")
+                    filename += ".txt"
+                if filename in files:
+                    raise Conflict("채널별로 내려받을 결과를 하나씩 선택해 주세요.")
+                files[filename] = data
+        output = io.BytesIO()
+        with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+            for filename, data in files.items():
+                archive.writestr(filename, data)
+        return output.getvalue()
+
+    def start(self, campaign_id, requests, launch_package=False):
         with transaction(self.database) as db:
             for request in requests:
                 run = self.generation.row(db, campaign_id, request.id)
                 draft = self._linked_draft(db, campaign_id, run["context"]["channel"])
                 if not draft or run["draft_id"] != draft["id"] or not run["context"].get("workflow"):
                     raise Conflict("캠페인 화면에서 미리 본 제안만 시작할 수 있습니다.")
+                if launch_package and not run["context"].get("launch_package"):
+                    raise Conflict("출간 홍보 묶음에서 미리 본 제안을 선택해 주세요.")
+                if run["context"].get("launch_package") and self._campaign(db, campaign_id)["quick"]:
+                    sources, facts = self._package_sources(db, campaign_id,
+                                                           [item["revision_id"] for item in run["context"]["sources"]])
+                    if (set(sources) != {item["revision_id"] for item in run["context"]["sources"]}
+                            or set(facts) != {item["id"] for item in run["context"]["facts"]}):
+                        raise Conflict("교재의 확정 사실이 바뀌었습니다. 제안 입력을 다시 미리 봐 주세요.")
                 self.drafts.require_current(draft, run["base_revision_id"])
                 self.generation.transition(campaign_id, request.id, True, request.confirmation, db=db)
-        return self.proposals(campaign_id)
+        return self.proposals(campaign_id, launch_package)
 
     def _fact_ids(self, db, campaign_id, source_ids):
         return [fact["confirmed"]["id"] for fact in self.generation.facts.table(campaign_id, db)

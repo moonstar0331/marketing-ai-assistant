@@ -5,13 +5,14 @@ import type { Locator } from './source-viewer';
 
 export type Evidence = {
   revision_id: number; campaign_id: string; version_id: string; block_id: string; unit_key: string;
-  filename: string; version: number; edition: string; text: string; locator: Locator; needs_review: boolean;
+  filename: string; version: number; edition: string; text: string; locator: Locator; needs_review: boolean; method: string;
   garbled?: boolean;
 };
-export type Candidate = { id: string; value: string; unit: string; source: Evidence };
+export type Candidate = { id: string; value: string; unit: string; source: Evidence; other_edition: boolean };
 export type Fact = {
   field: string; label: string; scope: string; candidates: Candidate[]; confirmed: Candidate | null;
   state: 'unreviewed' | 'needs_review' | 'confirmed'; question: string;
+  conflict: boolean; needs_ocr: boolean; requires_identity: boolean;
   review: { reviewer: string; reason: string; created_at: string; value: string; unit: string } | null;
 };
 
@@ -55,8 +56,10 @@ export type GenerationRun = {
   external_payload_digest: string | null;
   external_messages?: { role: string; content: string }[];
   status: 'preview' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
-  context: { facts: { id: string; label: string; value: string; unit: string }[]; sources: Evidence[]; related: { channel: string; text: string } | null; question: string;
-    conversation?: { question: string; answer: string }[]; revision_feedback?: { from: string; fields: Record<string, string> } };
+  context: { facts: { id: string; label: string; value: string; unit: string }[]; sources: Evidence[]; related: { channel: string; text: string } | null;
+    question: string; channel: string | null;
+    conversation?: { question: string; answer: string }[]; revision_feedback?: { from: string; fields: Record<string, string> };
+    launch_package?: boolean };
   result: {
     citations: number[]; questions: string[]; fields?: Record<string, string>; answer?: string;
     variants?: BannerVariant[]; variant_notice?: string; applied_variant_index?: number;

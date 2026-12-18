@@ -224,7 +224,7 @@ def _validate_banner_variants(output: dict, context: dict) -> dict:
     return result
 
 
-def _selected_result(result: dict, variant_index: int | None) -> dict:
+def selected_result(result: dict, variant_index: int | None) -> dict:
     if variant_index is None:
         return result
     variants = result.get("variants", [])
@@ -285,7 +285,8 @@ class Generation:
                     "external_memo_allowed": memo["allowed"]}
 
     def preview(self, campaign_id, purpose, provider, draft_id, question, candidate_ids, source_ids, related_revision_id,
-                include_memo=False, previous_request_id=None, *, revised_from=None, revised_variant=None, workflow=False, db=None):
+                include_memo=False, previous_request_id=None, *, revised_from=None, revised_variant=None, workflow=False,
+                launch_package=False, db=None):
         with (nullcontext(db) if db is not None else transaction(self.database)) as db:
             campaign = db.execute("SELECT is_demo FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone()
             if campaign is None:
@@ -352,6 +353,8 @@ class Generation:
                 context["banner_format"] = True
             if workflow:
                 context["workflow"] = True
+            if launch_package:
+                context["launch_package"] = True
             if previous:
                 previous_context, outcome = previous["context"], previous["result"]
                 answer = outcome.get("answer") or "\n".join(outcome.get("fields", {}).values())
@@ -388,7 +391,7 @@ class Generation:
                 if provider != prior["provider"]:
                     raise Conflict("이전 제안을 수정할 때는 같은 실행 방식을 사용해 주세요.")
                 self._check_context(db, campaign_id, prior["context"])
-                prior_result = _selected_result(prior["result"], revised_variant)
+                prior_result = selected_result(prior["result"], revised_variant)
                 context["revision_feedback"] = {
                     "from": revised_from,
                     "fields": {name: value[:2500 if provider == "openai" else 160]
@@ -510,6 +513,8 @@ class Generation:
     @staticmethod
     def _message(context):
         lines = [f"요청: {context['question']}"]
+        if context.get("launch_package"):
+            lines.append("확정 사실을 우선 사용하세요. 발췌에 값이 달라도 미확정 수치와 일정은 사용하지 마세요.")
         if context["channel"]:
             lines.append(f"채널: {CHANNELS[context['channel']].name}")
             if count := context.get("banner_variant_count"):
@@ -650,7 +655,7 @@ class Generation:
                 raise Conflict("초안 요청 이후 편집본이 바뀌었습니다. 현재 편집본으로 다시 요청해 주세요.")
             self._check_context(db, campaign_id, run["context"])
             current = self.drafts.revision(db, draft["id"], expected)
-            result = _selected_result(run["result"], variant_index)
+            result = selected_result(run["result"], variant_index)
             fields = {**current["fields"], **result["fields"]}
             citations = result["citations"]
             if draft["channel"] == PRESS_REQUEST:

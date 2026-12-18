@@ -36,24 +36,41 @@ class Catalog:
         # Each batch has its own edition so it cannot reuse another batch's reviewed drafts.
         return self.create("", str(uuid4()), title, "", None, None, quick=True)
 
+    @staticmethod
+    def _edition(db, book_title, edition, release_date):
+        db.execute("INSERT INTO books VALUES (?, ?) ON CONFLICT(title) DO NOTHING", (str(uuid4()), book_title))
+        book_id = db.execute("SELECT id FROM books WHERE title = ?", (book_title,)).fetchone()[0]
+        db.execute(
+            "INSERT INTO editions VALUES (?, ?, ?, ?) ON CONFLICT(book_id, label) DO NOTHING",
+            (str(uuid4()), book_id, edition, release_date),
+        )
+        edition_id = db.execute("SELECT id FROM editions WHERE book_id = ? AND label = ?", (book_id, edition)).fetchone()[0]
+        if release_date:
+            db.execute("UPDATE editions SET release_date = coalesce(release_date, ?) WHERE id = ?", (release_date, edition_id))
+        return edition_id
+
     def create(self, book_title: str, edition: str, title: str, notes: str, release_date: str | None, deadline: str | None,
                *, quick: bool = False) -> dict:
         campaign_id = str(uuid4())
         with transaction(self.database) as db:
-            db.execute("INSERT INTO books VALUES (?, ?) ON CONFLICT(title) DO NOTHING", (str(uuid4()), book_title))
-            book_id = db.execute("SELECT id FROM books WHERE title = ?", (book_title,)).fetchone()[0]
-            db.execute(
-                "INSERT INTO editions VALUES (?, ?, ?, ?) ON CONFLICT(book_id, label) DO NOTHING",
-                (str(uuid4()), book_id, edition, release_date),
-            )
-            edition_id = db.execute("SELECT id FROM editions WHERE book_id = ? AND label = ?", (book_id, edition)).fetchone()[0]
-            if release_date:
-                db.execute("UPDATE editions SET release_date = coalesce(release_date, ?) WHERE id = ?", (release_date, edition_id))
+            edition_id = self._edition(db, book_title, edition, release_date)
             db.execute(
                 "INSERT INTO campaigns (id, edition_id, title, notes, deadline, created_at, quick) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (campaign_id, edition_id, title, notes, deadline, now(), quick),
             )
         return self.campaign(campaign_id)
+
+    def promote_quick(self, work_id, book_title, edition, title, notes, release_date, deadline):
+        with transaction(self.database) as db:
+            if not db.execute("SELECT 1 FROM campaigns WHERE id = ? AND quick = 1 AND deleted_at IS NULL", (work_id,)).fetchone():
+                raise KeyError(work_id)
+            edition_id = self._edition(db, book_title, edition, release_date)
+            db.execute(
+                """UPDATE campaigns SET quick = 0, edition_id = ?, title = ?, notes = ?,
+                   external_memo_sha = NULL, deadline = ?, last_opened = ? WHERE id = ?""",
+                (edition_id, title, notes, deadline, now(), work_id),
+            )
+        return self.campaign(work_id)
 
     def update(self, campaign_id: str, title: str, notes: str, deadline: str | None) -> dict:
         with transaction(self.database) as db:

@@ -3,7 +3,9 @@ import json
 import tempfile
 import time
 import unittest
+from datetime import date
 from pathlib import Path
+from zipfile import ZipFile
 
 import httpx
 from docx import Document
@@ -71,6 +73,126 @@ class CampaignWorkflowTests(unittest.TestCase):
     def check_cards(self):
         return self.wait(lambda cards: all(item["run"] and item["run"]["status"] not in ("preview", "running", "queued") for item in cards),
                          self.workflow + "/proposals")
+
+    def test_launch_facts_compare_excel_rows_and_word_without_mixing_editions(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "도서 서지"
+        sheet.append(["도서명", "판본", "대상", "출간일", "문항 수(문항)", "구성"])
+        sheet.append(["실전 수학", "초판", "고등학생", date(2026, 12, 10), 120, "모의고사와 해설"])
+        sheet.append(["실전 수학", "개정판", "고등학생", date(2026, 12, 18), 125, "개정 모의고사"])
+        excel = io.BytesIO()
+        workbook.save(excel)
+        doc = Document()
+        for line in ("교재명: 실전 수학", "판본: 초판", "출간일: 2026년 12월 10일", "교재 구성: 모의고사와 해설"):
+            doc.add_paragraph(line)
+        word = io.BytesIO()
+        doc.save(word)
+        work = self.client.post("/api/quick", headers=self.headers, files=[
+            ("files", ("서지.xlsx", excel.getvalue())), ("files", ("소개서.docx", word.getvalue())),
+        ]).json()["work"]
+        path = "/api/campaigns/" + work["id"]
+
+        def review(field, value, code=200):
+            fact = next(item for item in self.client.get(path + "/facts").json() if item["field"] == field)
+            candidate = next(item for item in fact["candidates"] if item["value"] == value)
+            return self.write("POST", f"{path}/facts/{field}/confirm", {
+                "candidate_id": candidate["id"], "scope": fact["scope"], "reviewer": "검토자", "reason": "원문 대조",
+            }, code)
+
+        self.wait(lambda value: len(value["documents"]) == 2, path + "/workflow/overview")
+        facts = {fact["field"]: fact for fact in self.client.get(path + "/facts").json()}
+        self.assertEqual({(item["value"], item["unit"], item["source"]["locator"]["cell"])
+                          for item in facts["items"]["candidates"]}, {("120", "문항", "E2"), ("125", "문항", "E3")})
+        self.assertEqual({item["source"]["version"] for item in facts["items"]["candidates"]}, {1})
+        self.assertEqual({item["source"]["locator"]["kind"] for item in facts["release"]["candidates"]}, {"xlsx_cell", "docx_paragraph"})
+        self.assertFalse(any(fact["confirmed"] for fact in facts.values()))
+        self.assertTrue(facts["release"]["conflict"])
+        self.assertTrue(facts["items"]["requires_identity"])
+        review("items", "125", 409)
+        review("edition", "초판")
+        date_fact = next(fact for fact in self.client.get(path + "/facts").json() if fact["field"] == "release")
+        self.assertFalse(date_fact["selection_required"])
+        review("items", "125", 409)
+        self.assertEqual(review("items", "120")["confirmed"]["value"], "120")
+        self.assertEqual(review("release", "2026년 12월 10일")["confirmed"]["value"], "2026년 12월 10일")
+        review("edition", "개정판")
+        switched = {fact["field"]: fact for fact in self.client.get(path + "/facts").json()}
+        self.assertIsNone(switched["items"]["confirmed"])
+        self.assertIsNone(switched["release"]["confirmed"])
+        self.assertEqual(switched["items"]["review"]["value"], "120")
+        self.assertEqual(review("items", "125")["confirmed"]["value"], "125")
+
+    def test_launch_package_uses_shared_confirmed_facts_and_exports_only_selected_outputs(self):
+        work = self.client.post("/api/quick", headers=self.headers, files={
+            "files": ("교재 소개.txt", ("교재명: 실전 수학\n판본: 초판\n구성: 실전 모의고사와 문항별 상세 해설로 오답을 확인할 수 있습니다.").encode()),
+        }).json()["work"]
+        path = "/api/campaigns/" + work["id"]
+        workflow = path + "/workflow"
+        launch = workflow + "/launch"
+        self.write("PUT", "/api/gpt/settings", {"enabled": True, "approved": True})
+        defaults = {"department": "출판기획팀", "contact": "실무 담당자"}
+        self.assertEqual(self.write("PUT", "/api/launch/defaults", defaults), defaults)
+        self.assertEqual(self.client.get("/api/launch/defaults").json(), defaults)
+        overview = self.wait(lambda value: bool(value["documents"]), workflow + "/overview")
+        make = {"channels": ["press_request", "banner15", "banner21"], "provider": "openai",
+                "launch_package": True, "source_ids": overview["suggested_source_ids"], "authorize_sources": True}
+        self.write("POST", workflow + "/proposals/preview", make, 409)
+        facts = self.client.get(launch).json()["facts"]
+        book = next(item for item in facts if item["field"] == "book_title")
+        confirmed = self.write("POST", path + "/facts/book_title/confirm", {
+            "candidate_id": book["candidates"][0]["id"], "scope": book["scope"], "reviewer": "검토자", "reason": "서지 대조",
+        })["confirmed"]
+        make["source_ids"] = [ref for ref in make["source_ids"] if ref != confirmed["source"]["revision_id"]] or make["source_ids"]
+        cards = self.write("POST", workflow + "/proposals/preview", make, 201)
+        runs = {card["channel"]: card["run"] for card in cards if card["run"]}
+        for run in runs.values():
+            self.assertEqual([fact["id"] for fact in run["context"]["facts"]], [confirmed["id"]])
+            self.assertEqual(run["context"]["sources"][0]["revision_id"], confirmed["source"]["revision_id"])
+            message = json.dumps(run["external_messages"], ensure_ascii=False)
+            for value in defaults.values():
+                self.assertNotIn(value, message)
+        self.assertEqual(self.sent, [])
+        self.write("POST", workflow + "/proposals/start?launch_package=true", {"requests": [
+            {"id": run["id"], "confirmation": run["external_payload_digest"]} for run in runs.values()
+        ]})
+        done = self.wait(lambda result: all(not item["run"] or item["run"]["status"] in ("succeeded", "failed") for item in result),
+                         workflow + "/proposals?launch_package=true")
+        runs = {card["channel"]: card["run"] for card in done if card["run"]}
+        for run in runs.values():
+            self.assertEqual(run["status"], "succeeded", run["error"])
+        choices = [{"id": runs["press_request"]["id"]}, {"id": runs["banner21"]["id"], "variant_index": 1}]
+        self.write("POST", launch + "/export", {"choices": [{"id": runs["banner21"]["id"]}]}, 409)
+        missing = self.client.post(launch + "/export", headers=self.headers, json={"choices": choices[:1]})
+        self.assertEqual(missing.status_code, 200)
+        with ZipFile(io.BytesIO(missing.content)) as archive:
+            document = Document(io.BytesIO(archive.read(archive.namelist()[0])))
+            self.assertEqual(document.tables[0].cell(2, 1).text, "확인 필요")
+            self.assertEqual(document.tables[0].cell(3, 1).text, "확인 필요")
+        details = {**defaults, "press_schedule": "2026-12-19 오전", "attachments": "교재 표지.jpg"}
+        exported = self.client.post(launch + "/export", headers=self.headers, json={"choices": choices, "details": details})
+        self.assertEqual(exported.status_code, 200, exported.text if exported.status_code != 200 else "")
+        with ZipFile(io.BytesIO(exported.content)) as archive:
+            self.assertEqual(len(archive.namelist()), 2)
+            docx = next(name for name in archive.namelist() if name.endswith(".docx"))
+            banner = next(name for name in archive.namelist() if name.endswith(".txt"))
+            self.assertIn("21", banner)
+            self.assertEqual(archive.read(banner).decode("utf-8-sig").strip(), runs["banner21"]["result"]["variants"][1]["copy"])
+            document = Document(io.BytesIO(archive.read(docx)))
+            values = {cell.text for row in document.tables[0].rows for cell in row.cells}
+            self.assertTrue(set(details.values()) <= values)
+        self.assertNotIn(work["id"], {item["id"] for item in self.client.get("/api/campaigns").json()})
+        campaign = self.write("POST", f"/api/quick/{work['id']}/promote", {
+            "title": "실전 수학 출간 홍보", "book_title": "실전 수학", "edition": "초판",
+        })
+        self.assertEqual(campaign["id"], work["id"])
+        self.assertFalse(campaign["ads_enabled"])
+        self.assertEqual(self.client.get(f"/api/quick/{work['id']}").status_code, 404)
+        self.assertTrue(self.client.get(path + "/documents").json())
+        self.assertEqual(next(fact for fact in self.client.get(path + "/facts").json()
+                              if fact["field"] == "book_title")["confirmed"]["id"], confirmed["id"])
+        self.assertEqual({item["run"]["id"] for item in self.client.get(workflow + "/proposals").json() if item["run"]},
+                         {run["id"] for run in runs.values()})
 
     def test_quick_upload_to_summary_and_download_without_campaign_registration(self):
         invalid = self.client.post("/api/quick", files={"files": ("자료.exe", b"invalid")}, headers=self.headers)

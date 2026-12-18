@@ -9,6 +9,8 @@ from docx.text.paragraph import Paragraph
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
+from app.book_metadata import LABELS
+
 from .formats import MAX_SHEET_COLUMNS, MAX_SHEET_ROWS, text_content
 
 CHUNK_SIZE = 750
@@ -106,6 +108,7 @@ def read_xlsx(path: Path, unit: int) -> list[dict]:
         sheet = book.worksheets[unit - 1]
         blocks = []
         value_column = None
+        columns = {}
         for row, values in enumerate(sheet.iter_rows(max_row=min(sheet.max_row or MAX_SHEET_ROWS, MAX_SHEET_ROWS),
                                                       max_col=min(sheet.max_column or MAX_SHEET_COLUMNS, MAX_SHEET_COLUMNS),
                                                       values_only=True), 1):
@@ -116,6 +119,29 @@ def read_xlsx(path: Path, unit: int) -> list[dict]:
             if "기입란" in cells.values():
                 value_column = next(column for column, value in cells.items() if value == "기입란")
                 continue
+            if value_column is None:
+                recognized = {column: value for column, value in cells.items()
+                              if any(label.fullmatch(value) for label in LABELS.values())}
+                if len(recognized) >= 2 and (len(recognized) == len(cells)
+                                              or any(LABELS["book_title"].fullmatch(value) for value in recognized.values())):
+                    columns = recognized
+                    continue
+                if columns:
+                    for column, label in columns.items():
+                        if column in cells:
+                            locator = {"kind": "xlsx_cell", "sheet": sheet.title, "cell": f"{get_column_letter(column)}{row}",
+                                       "header": label, "record": row}
+                            blocks.extend({"text": part, "method": "xlsx", "locator": locator} for part in chunks(cells[column]))
+                    # Keep additional columns (such as author and notes) available in the ordinary excerpt.
+                    cells = {column: value for column, value in cells.items() if column not in columns}
+                    if not cells:
+                        continue
+                elif len(cells) == 2 and len(recognized) == 1 and min(cells) in recognized:
+                    label, value = cells.values()
+                    locator = {"kind": "xlsx_cell", "sheet": sheet.title, "cell": f"{get_column_letter(max(cells))}{row}",
+                               "header": label}
+                    blocks.extend({"text": part, "method": "xlsx", "locator": locator} for part in chunks(value))
+                    continue
             label = next((text for column, text in reversed(cells.items()) if value_column and column < value_column), "")
             keyed = value_column is not None and label and value_column in cells
             text = cells[value_column] if keyed else " / ".join(cells.values())
@@ -124,6 +150,8 @@ def read_xlsx(path: Path, unit: int) -> list[dict]:
             if first != last:
                 cell += f":{get_column_letter(last)}{row}"
             locator = {"kind": "xlsx_cell", "sheet": sheet.title, "cell": cell, "header": label[:160] if keyed else ""}
+            if columns and value_column is None:
+                locator["record"] = row
             if keyed:
                 paragraphs = re.split(r"\n\s*\n|\n(?=\s*[•●])", text)
             else:

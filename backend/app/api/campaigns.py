@@ -136,6 +136,14 @@ def build_router(catalog: Catalog, documents: Documents, search: Search, require
             raise KeyError(work_id)
         return work
 
+    @api.post("/quick/{work_id}/promote")
+    def promote_quick(work_id: str, data: CampaignCreate):
+        return catalog.promote_quick(
+            work_id, data.book_title, data.edition, data.title, data.notes,
+            data.release_date.isoformat() if data.release_date else None,
+            data.deadline.isoformat() if data.deadline else None,
+        )
+
     @router.post("/{campaign_id}/documents/text", status_code=201)
     def import_text(campaign_id: str, data: TextUpload):
         catalog.campaign(campaign_id)
