@@ -58,25 +58,27 @@ function App() {
     <>
       <a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
       <header className="app-header">
-        <a className="brand" href="/" aria-label="EToos 교재 마케팅 작업실 홈"><Logo /><span className="brand-sub">교재 마케팅 작업실</span></a>
-        {screen.state === 'ready' && <nav aria-label="주 메뉴">
-          <a href="/" aria-current={!campaign && !settings && !gpt && !quick ? 'page' : undefined}>홈</a>
-          <a href="/quick" aria-current={quick ? 'page' : undefined}>빠른 작업</a>
-          <a href="/gpt" aria-current={gpt ? 'page' : undefined}>GPT 작업실</a>
-          <a href="/campaigns" aria-current={campaign ? 'page' : undefined}>캠페인</a>
-          <a href="/settings" aria-current={settings ? 'page' : undefined}>설정</a>
-        </nav>}
-        <button type="button" className="ghost theme-toggle" aria-label="다크 모드" aria-pressed={theme === 'dark'}
-          title={theme === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'} onClick={toggle}>
-          <span className="theme-symbol" aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span>
-          <span className="theme-label" aria-hidden="true">다크 모드</span>
-        </button>
+        <div className="app-header-inner">
+          <a className="brand" href="/" aria-label="EToos 교재 마케팅 작업실 홈"><Logo /><span className="brand-sub">교재 마케팅 작업실</span></a>
+          {screen.state === 'ready' && <nav aria-label="주 메뉴">
+            <a href="/" aria-current={!campaign && !settings && !gpt && !quick ? 'page' : undefined}>홈</a>
+            <a href="/quick" aria-current={quick ? 'page' : undefined}>빠른 작업</a>
+            <a href="/gpt" aria-current={gpt ? 'page' : undefined}>GPT 작업실</a>
+            <a href="/campaigns" aria-current={campaign ? 'page' : undefined}>캠페인</a>
+            <a href="/settings" aria-current={settings ? 'page' : undefined}>설정</a>
+          </nav>}
+          <button type="button" className="ghost theme-toggle" aria-label="다크 모드" aria-pressed={theme === 'dark'}
+            title={theme === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'} onClick={toggle}>
+            <span className="theme-symbol" aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span>
+            <span className="theme-label" aria-hidden="true">다크 모드</span>
+          </button>
+        </div>
       </header>
       <main id="main-content" tabIndex={-1}>
         {screen.state !== 'ready' && <>
           <h1>교재 마케팅 작업실</h1>
           {screen.state === 'loading' && <p role="status">연결을 확인하고 있습니다.</p>}
-          {screen.state === 'disconnected' && <p role="status">브라우저 연결이 만료되었습니다. 앱을 실행해 열린 새 탭에서 작업을 이어가세요.</p>}
+          {screen.state === 'disconnected' && <p role="status" className="status-warning">브라우저 연결이 만료되었습니다. 앱을 실행해 열린 새 탭에서 작업을 이어가세요.</p>}
           {screen.state === 'error' && <>
             <AlertModal title="연결 오류" message="작업실에 연결할 수 없습니다." confirmLabel="다시 확인" onConfirm={refresh} />
             <button className="spaced" onClick={refresh}>다시 확인</button>

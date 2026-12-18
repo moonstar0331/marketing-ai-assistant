@@ -282,15 +282,15 @@ function ProposalCard({ item, campaignId, busy, quick, sendFeedback, apply, canc
   const run = item.run;
   const working = !!run && ['preview', 'running', 'queued'].includes(run.status);
   const editLink = run?.draft_id && campaignLink(campaignId, new URLSearchParams({ tab: 'content', draft: run.draft_id }));
-  return <section className="task-panel form-stack" aria-label={`${item.label} 제안`}>
-    <div className="section-heading"><h3>{item.label}</h3>{run && <span className="chip">{statuses[run.status]}</span>}</div>
+  return <section className="task-panel form-stack proposal-card" aria-label={`${item.label} 제안`}>
+    <div className="section-heading"><h3>{item.label}</h3>{run && <span className="chip proposal-state" data-status={run.status}>{statuses[run.status]}</span>}</div>
     {run?.error && <AlertModal key={run.id} title={`${item.label} 제안 오류`} message={run.error} />}
     {run && ['running', 'queued'].includes(run.status) && <button type="button" disabled={busy} className="ghost" onClick={() => void cancel(run)}>제안 요청 취소</button>}
-    {!result && !working && <p className="subtle">선택한 자료로 첫 제안을 만들 수 있습니다.</p>}
+    {!result && !working && <p className="empty">선택한 자료로 첫 제안을 만들 수 있습니다.</p>}
     {result?.result?.fields && <>
       {run !== result && <p className="subtle">마지막으로 완료한 제안</p>}
       {result.context.revision_feedback && <p className="subtle">반영을 요청한 피드백 · {result.context.question}</p>}
-      {Object.entries(result.result.fields).map(([key, value]) => <div key={key}>
+      {Object.entries(result.result.fields).map(([key, value]) => <div className="proposal-field" key={key}>
         <strong>{item.fields[key]}</strong><p className="preserve">{value}</p>
         {item.channel === 'press_request' && key === 'body' && <p className="subtle">
           본문 {Array.from(value.trim().replace(/\s+/g, ' ')).length}자 · {value.split(/\r?\n/).filter(line => line.trim()).length}문단

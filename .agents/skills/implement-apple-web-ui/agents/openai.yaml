@@ -1,0 +1,4 @@
+interface:
+  display_name: "Implement Apple Web UI"
+  short_description: "Build Apple-style web interfaces"
+  default_prompt: "Use $implement-apple-web-ui to build this web UI with Apple-inspired interaction and visual patterns."

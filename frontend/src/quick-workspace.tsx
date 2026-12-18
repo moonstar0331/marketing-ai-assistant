@@ -21,9 +21,9 @@ function selectedTool(): QuickTool {
 }
 
 export function QuickStartLinks() {
-  return <div className="quick-tools">
-    {toolIds.map(id => <a className="button" key={id} href={quickLink(undefined, new URLSearchParams({ tool: id }))}>{tools[id]}</a>)}
-  </div>;
+  return <nav className="quick-links" aria-labelledby="home-quick-title">
+    {toolIds.map(id => <a className="button" key={id} href={quickLink(undefined, new URLSearchParams({ tool: id }))}><span>{tools[id]}</span></a>)}
+  </nav>;
 }
 
 export function QuickWorkspace({ workId, request }: { workId?: string; request: RequestApi }) {
@@ -82,11 +82,11 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
       </div>}
     </div>
     <AlertModal message={error} />
-    {(!workId || work) && <nav className="quick-tools" aria-label="할 작업">
+    {(!workId || work) && <nav className="quick-switch" aria-label="할 작업">
       {toolIds.map(id => <button type="button" className={id === tool ? 'primary' : ''} aria-pressed={id === tool}
         key={id} disabled={uploading} onClick={() => chooseTool(id)}>{tools[id]}</button>)}
     </nav>}
-    {outcomes.length > 0 && <ul className="plain-list spaced" role="status">
+    {outcomes.length > 0 && <ul className="plain-list status-message error-text" role="status">
       {outcomes.map((outcome, index) => <li className="error-text" key={index}>{outcome.filename} · {outcome.error}</li>)}
     </ul>}
     {work ? <>
@@ -94,16 +94,16 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
       {tool !== 'summary' && <CampaignProposals key={tool} campaignId={work.id} request={request} quickTool={tool}
         documentRevision={documentRevision} />}
     </> : workId ? (error ? <a href={quickLink()}>빠른 작업 목록으로 돌아가기</a>
-      : <p role="status">자료를 불러오는 중입니다.</p>) : <>
+      : <p role="status">자료를 불러오는 중입니다.</p>) : <div className="quick-start-layout">
       <section className="quick-upload" aria-labelledby="quick-upload-title">
         <h2 id="quick-upload-title">참고자료 올리기</h2>
-        <p className="subtle">교재 소개서나 원고를 올리면 바로 작업할 수 있습니다. PDF, Word, Excel, 이미지, 텍스트 파일을 여러 개 선택할 수 있습니다.</p>
+        <p className="subtle" id="quick-upload-hint">교재 소개서나 원고를 올리면 바로 작업할 수 있습니다. PDF, Word, Excel, 이미지, 텍스트 파일을 여러 개 선택할 수 있습니다.</p>
         <form className="form-stack" onSubmit={event => void upload(event)}>
-          <label>파일 선택<input type="file" name="files" required multiple accept={acceptedDocuments} /></label>
+          <label>파일 선택<input type="file" name="files" required multiple accept={acceptedDocuments} aria-describedby="quick-upload-hint" /></label>
           <button className="primary" disabled={uploading}>{uploading ? '파일 올리는 중…' : '파일 올리기'}</button>
         </form>
       </section>
-      {!!history?.length && <section className="spaced-section" aria-labelledby="quick-history-title">
+      {!!history?.length && <section className="quick-history" aria-labelledby="quick-history-title">
         <h2 id="quick-history-title">이전 작업</h2>
         <ul className="plain-list">
           {history.map(item => <li key={item.id} className="work-list-row">
@@ -113,6 +113,6 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
           </li>)}
         </ul>
       </section>}
-    </>}
+    </div>}
   </>;
 }

@@ -141,7 +141,7 @@ export function SourceViewer({ campaignId, version, request, onCorrection }: {
         <div>
           <h3>추출한 내용</h3>
           {blocks.length === 0 && <p className="subtle">표시할 추출 내용이 없습니다.</p>}
-          <ul className="plain-list block-list">{blocks.map(block => (
+          <ul className="plain-list block-list" aria-label="추출한 내용">{blocks.map(block => (
             <li key={block.id}>
               <button type="button" className="block-button" onClick={() => void select(block)} aria-pressed={selection?.block_id === block.block_id}>
                 <small>{sourceLabel(block.locator)}{block.needs_review ? ' · 확인 필요' : ''}

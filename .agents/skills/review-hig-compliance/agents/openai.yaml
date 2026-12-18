@@ -1,0 +1,4 @@
+interface:
+  display_name: "Review HIG Compliance"
+  short_description: "Audit UI against Apple HIG"
+  default_prompt: "Use $review-hig-compliance to review this interface for Apple HIG fit and accessibility."

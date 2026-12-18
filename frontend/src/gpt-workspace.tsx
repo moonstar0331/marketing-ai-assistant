@@ -97,7 +97,7 @@ export function GPTWorkspace({ request, csrf }: { request: RequestApi; csrf: str
   }
 
   return <>
-    <div className="section-heading"><h1>GPT 작업실</h1><a href="https://chatgpt.com/" target="_blank" rel="noreferrer">ChatGPT 열기 ↗</a></div>
+    <div className="page-heading"><h1>GPT 작업실</h1><a className="button ghost" href="https://chatgpt.com/" target="_blank" rel="noreferrer">ChatGPT 열기 ↗</a></div>
     <AlertModal message={error} />
     <div className="chat-layout">
       <aside aria-label="대화 관리" className="form-stack">

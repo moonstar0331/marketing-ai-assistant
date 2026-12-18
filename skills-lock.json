@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "implement-apple-web-ui": {
+      "commit": "6563e765da1e66e5fe443637baeb75eba97b7e35",
+      "computedHash": "bcf2751113b3b6abe05a02f658b1707aa8eef824f5aa1ea0d526288932292d66",
+      "skillPath": "skills/implement-apple-web-ui/SKILL.md",
+      "source": "0xKoru/apple-hig-codex-skills",
+      "sourceType": "github"
+    },
+    "review-hig-compliance": {
+      "commit": "6563e765da1e66e5fe443637baeb75eba97b7e35",
+      "computedHash": "60dfc649909da4c62c1d0e8b390b1375ae7333a237062bf71c887fb5290fe6c0",
+      "skillPath": "skills/review-hig-compliance/SKILL.md",
+      "source": "0xKoru/apple-hig-codex-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

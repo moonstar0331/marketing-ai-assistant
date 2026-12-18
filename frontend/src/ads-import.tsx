@@ -176,7 +176,7 @@ export function AdImport({ campaignId, request, samples, onImported, onViewResul
             onChange={event => setSelected(event.target.checked ? updates : [])} />수정 대상 모두 선택 ({updates.length}건)</label>
           <p className="subtle">선택한 행만 등록된 값을 바꿉니다. 선택하지 않은 행은 그대로 둡니다.</p>
         </div>}
-        <div className="block-list">
+        <div className="block-list" tabIndex={0} role="region" aria-label="광고 파일 미리보기 표">
           <table>
             <thead><tr><th scope="col">선택</th><th scope="col">원본 행</th><th scope="col">상태</th>
               {header.map((name, index) => <th key={index} scope="col">{name}</th>)}<th scope="col">설명</th></tr></thead>

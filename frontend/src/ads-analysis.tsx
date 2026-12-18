@@ -50,7 +50,7 @@ function Report({ title, report, onImprove }: { title: string; report: Analysis;
     <h3>{title}</h3>
     <p className="preserve">기준 기간 {report.current.start} ~ {report.current.end} · 비교 기간 {report.previous.start} ~ {report.previous.end} · 범위 {report.scope === 'book' ? '같은 교재의 모든 캠페인' : '이 캠페인'}</p>
     {report.groups.length === 0 ? <p className="subtle">두 기간 모두 등록된 데이터가 없습니다.</p> :
-      <div className="table-wrap"><table className="metrics">
+      <div className="table-wrap" tabIndex={0} role="region" aria-label={title}><table className="metrics">
         <thead><tr><th scope="col">구분</th><th scope="col">기간</th><MetricsHead /><th scope="col">단위 · 출처 · 변화</th></tr></thead>
         <tbody>{report.groups.map(group => <FragmentRows key={`${group.label}|${group.currency}|${group.conversion_definition}`} group={group} report={report} onImprove={onImprove} />)}</tbody>
       </table></div>}

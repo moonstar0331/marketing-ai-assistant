@@ -126,7 +126,7 @@ export function HomeCalendar({ dates, today, campaignTitles, eventLink }: {
             {item.kind}{item.state && ` · ${draftStates[item.state]}`}</small>
             <strong>{item.title}</strong>{item.draft_id && <small>{campaignTitles[item.campaign_id]}</small>}
           </a>
-        </li>)}</ul> : <p className="subtle">표시할 일정이 없습니다.</p>}
+        </li>)}</ul> : <p className="empty">표시할 일정이 없습니다.</p>}
         {upcoming.length > 0 && <details className="spaced"><summary>다가오는 일정</summary>
           <ul className="plain-list">{upcoming.map(({ day, item }) => <li className="work-list-row" key={eventKey(item)}>
             <a href={eventLink(item)}><strong>{item.title}</strong><small>{displayDate.format(dateFromKey(day))} · {item.kind}</small></a>

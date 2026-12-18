@@ -67,7 +67,7 @@ export function WorkspaceHome({ request }: { request: RequestApi }) {
   ));
 
   return <>
-    <div className="page-heading">
+    <div className="page-heading home-heading">
       <h1>홈</h1>
       {!!workspace?.campaigns.length && <div className="actions page-actions">
         <button className="ghost" disabled={loadingDemo} onClick={() => void demo()}>예시 캠페인 열기</button>
@@ -76,12 +76,14 @@ export function WorkspaceHome({ request }: { request: RequestApi }) {
     </div>
     <AlertModal message={error} />
     <section className="home-start spaced-section" aria-labelledby="home-quick-title">
-      <h2 id="home-quick-title">빠른 작업</h2>
-      <p>참고자료를 올려 요약하고 홍보 문구를 만들어 보세요. 교재명이나 캠페인 정보를 입력할 필요가 없습니다.</p>
+      <div className="home-start-intro">
+        <h2 id="home-quick-title">빠른 작업</h2>
+        <p>참고자료를 올려 요약하고 홍보 문구를 만들어 보세요. 교재명이나 캠페인 정보를 입력할 필요가 없습니다.</p>
+      </div>
       <QuickStartLinks />
     </section>
     {!workspace && !error && <p role="status">작업을 불러오는 중입니다.</p>}
-    {workspace && workspace.campaigns.length === 0 && <section className="spaced-section" aria-labelledby="home-start-title">
+    {workspace && workspace.campaigns.length === 0 && <section className="spaced-section home-campaign-start" aria-labelledby="home-start-title">
       <h2 id="home-start-title">캠페인 관리</h2>
       <p>캠페인을 만들면 교재 자료, 홍보 문구, 광고 성과를 한곳에서 관리할 수 있습니다.</p>
       <div className="actions">
@@ -113,7 +115,7 @@ export function WorkspaceHome({ request }: { request: RequestApi }) {
             {suggestions.length > 5 && <details><summary>할 일 더 보기 ({suggestions.length - 5})</summary>
               <ul className="plain-list">{tasks(suggestions.slice(5))}</ul>
             </details>}
-          </> : <p className="subtle">지금 확인할 항목이 없습니다.</p>}
+          </> : <p className="empty">지금 확인할 항목이 없습니다.</p>}
         </section>
         <section aria-labelledby="work-title">
           <div className="section-heading"><h2 id="work-title">캠페인</h2><a href="/campaigns">전체 캠페인 보기</a></div>

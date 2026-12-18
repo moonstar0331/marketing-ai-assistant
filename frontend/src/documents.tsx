@@ -155,15 +155,15 @@ export function DocumentsPanel({ campaignId, request, quickTool, onDocumentChang
         <button disabled={uploading}>텍스트 등록</button>
       </form>
     </details>
-    {outcomes.length > 0 && <ul role="status" className="plain-list spaced">
+    {outcomes.length > 0 && <ul role="status" className="plain-list status-message">
       {outcomes.map((item, i) => <li key={`${item.filename}-${i}`}>
         {item.filename} · {item.error ?? (item.duplicate ? '기존 버전과 같은 자료입니다.' : '처리 대기열에 추가했습니다.')}
       </li>)}
     </ul>}
   </>;
   const library = <>
-    {removed && <p role="status">자료를 휴지통으로 이동했습니다. <a href="/settings#trash-title">휴지통 열기</a></p>}
-    {loading ? <p role="status">등록 자료를 불러오는 중입니다.</p> : documents.length === 0 && <p>등록된 자료가 없습니다.</p>}
+    {removed && <p role="status" className="status-success">자료를 휴지통으로 이동했습니다. <a href="/settings#trash-title">휴지통 열기</a></p>}
+    {loading ? <p role="status">등록 자료를 불러오는 중입니다.</p> : documents.length === 0 && <p className="empty">등록된 자료가 없습니다.</p>}
     {documents.map(document => (
       <div className="document-entry" key={document.id}>
         <div className="section-heading"><h3>{document.title}</h3>
