@@ -161,42 +161,65 @@ export function DocumentsPanel({ campaignId, request, quickTool, onDocumentChang
       </li>)}
     </ul>}
   </>;
+  const versionState = (version: Version) => <span className="chip version-state" data-status={version.status}>
+    {states[version.status] ?? version.status}
+  </span>;
+  const openOriginal = (version: Version) => <button className={quickTool ? 'ghost version-open' : 'link-button version-open'}
+    type="button" onClick={() => showOriginal(version)} aria-pressed={selectedId === version.id}>
+    {quickTool ? '원문 열기' : `${version.version}판 · ${version.filename}`}
+  </button>;
   const library = <>
     {removed && <p role="status" className="status-success">자료를 휴지통으로 이동했습니다. <a href="/settings#trash-title">휴지통 열기</a></p>}
     {loading ? <p role="status">등록 자료를 불러오는 중입니다.</p> : documents.length === 0 && <p className="empty">등록된 자료가 없습니다.</p>}
-    {documents.map(document => (
-      <div className="document-entry" key={document.id}>
-        <div className="section-heading"><h3>{document.title}</h3>
-          <RemoveButton request={request} url={`${path}/documents/${encodeURIComponent(document.id)}`} label="자료 삭제" title={document.title}
-            description="이 자료의 모든 버전이 함께 숨겨집니다." onError={setError} onRemoved={() => {
-              setDocuments(current => current.filter(item => item.id !== document.id));
-              setTarget(current => current === document.id ? '' : current);
-              setSelectedId(current => document.versions.some(version => version.id === current) ? '' : current);
-              setRemoved(true);
-              void refresh();
-            }} />
-        </div>
-        {document.versions.map(version => (
-          <div className="version-row" key={version.id}>
-            <button className="link-button" type="button" onClick={() => showOriginal(version)} aria-pressed={selectedId === version.id}>
-              {quickTool ? '원문 열기' : `${version.version}판 · ${version.filename}`}
-            </button>
-            <small>{states[version.status] ?? version.status} · 완료 {version.progress.completed}/{version.progress.pending + version.progress.completed + version.progress.failed} · 실패 {version.progress.failed}
-              {!quickTool && version.active && ' · 적용 버전'}{!quickTool && version.approved && ' · 근거로 사용 중'}</small>
-            {!['queued', 'running'].includes(version.status) && Object.entries(version.failures ?? {}).map(([code, count]) =>
-              <small className="error-text" key={code}>실패 {count}건 · {extractionErrors[code] ?? '추출에 실패했습니다.'}</small>)}
-            <div className="actions">
-              {!quickTool && <button type="button" disabled={!version.approved && version.progress.completed === 0}
-                onClick={() => void changeVersion(version, 'approve')}>{version.approved ? '근거 사용 중지' : '근거로 사용'}</button>}
-              {!version.active && <button type="button" disabled={version.progress.completed === 0}
-                onClick={() => void changeVersion(version, 'activate')}>이 버전 적용</button>}
-              {['failed', 'partial', 'cancelled'].includes(version.status) && <button type="button" onClick={() => void changeVersion(version, 'retry')}>남은 항목 재시도</button>}
-              {['queued', 'running'].includes(version.status) && <button type="button" onClick={() => void changeVersion(version, 'cancel')}>처리 취소</button>}
+    {documents.length > 0 && <ul className="document-list">
+      {documents.map(document => {
+        const headingVersion = quickTool ? (document.versions.find(version => version.active) ?? document.versions[0]) : undefined;
+        return <li className="document-entry" key={document.id}>
+          <div className="document-heading">
+            <div className="document-identity">
+              <h3>{document.title}</h3>
+              {headingVersion && versionState(headingVersion)}
+            </div>
+            <div className="document-actions">
+              {headingVersion && openOriginal(headingVersion)}
+              <RemoveButton request={request} url={`${path}/documents/${encodeURIComponent(document.id)}`} label="자료 삭제" title={document.title}
+                description="이 자료의 모든 버전이 함께 숨겨집니다." onError={setError} onRemoved={() => {
+                  setDocuments(current => current.filter(item => item.id !== document.id));
+                  setTarget(current => current === document.id ? '' : current);
+                  setSelectedId(current => document.versions.some(version => version.id === current) ? '' : current);
+                  setRemoved(true);
+                  void refresh();
+                }} />
             </div>
           </div>
-        ))}
-      </div>
-    ))}
+          <div className="version-list">
+            {document.versions.map(version => <div className="version-row" key={version.id}>
+              <div className="version-details">
+                {!quickTool && <div className="document-identity">{openOriginal(version)}{versionState(version)}</div>}
+                <div className="version-summary">
+                  {quickTool && version !== headingVersion && versionState(version)}
+                  <small>완료 {version.progress.completed}/{version.progress.pending + version.progress.completed + version.progress.failed}</small>
+                  <small>실패 {version.progress.failed}</small>
+                  {!quickTool && version.active && <small>적용 버전</small>}
+                  {!quickTool && version.approved && <small>근거로 사용 중</small>}
+                </div>
+                {!['queued', 'running'].includes(version.status) && Object.entries(version.failures ?? {}).map(([code, count]) =>
+                  <small className="version-error error-text" key={code}>실패 {count}건 · {extractionErrors[code] ?? '추출에 실패했습니다.'}</small>)}
+              </div>
+              <div className="version-actions">
+                {quickTool && version !== headingVersion && openOriginal(version)}
+                {!quickTool && <button type="button" disabled={!version.approved && version.progress.completed === 0}
+                  onClick={() => void changeVersion(version, 'approve')}>{version.approved ? '근거 사용 중지' : '근거로 사용'}</button>}
+                {!version.active && <button type="button" disabled={version.progress.completed === 0}
+                  onClick={() => void changeVersion(version, 'activate')}>이 버전 적용</button>}
+                {['failed', 'partial', 'cancelled'].includes(version.status) && <button type="button" onClick={() => void changeVersion(version, 'retry')}>남은 항목 재시도</button>}
+                {['queued', 'running'].includes(version.status) && <button type="button" onClick={() => void changeVersion(version, 'cancel')}>처리 취소</button>}
+              </div>
+            </div>)}
+          </div>
+        </li>;
+      })}
+    </ul>}
     {index && index.total > 0 && <details><summary>AI 검색 준비 상태</summary>
       <p>준비 완료 {index.embedded}/{index.total}{index.unavailable && <> · <a href="/settings#model-title">AI 연결 확인</a></>}</p>
     </details>}
