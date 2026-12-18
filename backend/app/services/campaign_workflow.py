@@ -1,9 +1,7 @@
-import io
 import re
 import unicodedata
 from collections import Counter, defaultdict
 from itertools import islice, zip_longest
-from zipfile import ZIP_DEFLATED, ZipFile
 
 from app.book_metadata import IDENTITY_FIELDS, LAUNCH_FIELDS
 from app.db.database import connection, transaction
@@ -13,6 +11,7 @@ from app.services.followups import compact
 from app.services.generation import PENDING, selected_result
 from app.services.press_requests import (DETAILS, EXERCISE, PRESS_SOURCE_LIMIT, TOPICS, detailed_press_sources,
                                          garbled_text, recommended_press_sources)
+from app.services.review_handoff import REQUEST_DETAILS, handoff_checklist, zip_outputs
 from app.services.search import SOURCE_ROWS, evidence_hit
 
 WORKFLOW_CHANNELS = (PRESS_REQUEST, "press", "banner15", "banner21")
@@ -26,7 +25,6 @@ TOKEN = re.compile(r"[가-힣]{2,}|[A-Za-z][A-Za-z0-9-]{1,}")
 PARTICLE = re.compile(r"(?:입니다|합니다|됩니다|에서|으로|에게|까지|부터|처럼|만을|이란|과의|와의|에|의|은|는|이|가|를|을|과|와|도|로)$")
 STOP = set("교재 자료 파일 소개 안내 내용 아래 이번 다음 통해 통해서 위한 하고 하는 있으며 경우 선택 사용 확인 학생들이 대상 책소개 그리고 또한 에서 다음과 입니다".split())
 GUIDED_SOURCE_LIMIT = 7
-REQUEST_DETAILS = ("department", "contact", "press_schedule", "attachments", "asset_note")
 
 
 def _key_terms(excerpts, limit):
@@ -232,10 +230,12 @@ class CampaignWorkflow:
                           SET department = excluded.department, contact = excluded.contact""", (department, contact))
         return {"department": department, "contact": contact}
 
-    def download_launch(self, campaign_id, choices, details):
+    def download_launch(self, campaign_id, choices, details, handoff=False):
         with connection(self.database) as db:
             _, fact_ids = self._package_sources(db, campaign_id, [])
             files = {}
+            channels = set()
+            questions = []
             for choice in choices:
                 run = self.generation.row(db, campaign_id, choice.id)
                 context = run["context"]
@@ -259,11 +259,14 @@ class CampaignWorkflow:
                 if filename in files:
                     raise Conflict("채널별로 내려받을 결과를 하나씩 선택해 주세요.")
                 files[filename] = data
-        output = io.BytesIO()
-        with ZipFile(output, "w", ZIP_DEFLATED) as archive:
-            for filename, data in files.items():
-                archive.writestr(filename, data)
-        return output.getvalue()
+                channels.add(channel)
+                questions.extend(run["result"].get("questions", []))
+            if handoff:
+                if PRESS_REQUEST not in channels:
+                    raise Conflict("전달용 묶음에 넣을 보도자료 요청서를 선택해 주세요.")
+                launch = self._launch_context(db, campaign_id)
+                files["검토 전달 목록.txt"] = handoff_checklist(files, details, launch["facts"], questions)
+        return zip_outputs(files)
 
     def start(self, campaign_id, requests, launch_package=False):
         with transaction(self.database) as db:

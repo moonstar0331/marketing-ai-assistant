@@ -573,6 +573,8 @@ button.remove-button {
 .launch-facts p { margin-bottom: var(--space-2); }
 .launch-facts .chip { white-space: normal; overflow-wrap: anywhere; }
 .launch-selected { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.folder-file-list { max-height: 18rem; overflow-y: auto; }
+.folder-file-list .check { align-items: start; overflow-wrap: anywhere; }
 .evidence-choice { padding: .45rem 0; border-bottom: 1px solid var(--line); }
 .evidence-choice p { margin: .3rem 0; }
 .generation-result { padding-top: var(--space-4); margin-top: var(--space-6); border-top: 1px solid var(--line); }

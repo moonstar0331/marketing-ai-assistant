@@ -51,6 +51,7 @@ class LaunchChoice(BaseModel):
 class LaunchDownload(BaseModel):
     choices: list[LaunchChoice] = Field(min_length=1, max_length=4)
     details: LaunchDetails = Field(default_factory=LaunchDetails)
+    handoff: bool = False
 
 
 def campaign_workflow_router(workflow: CampaignWorkflow, access):
@@ -71,7 +72,7 @@ def campaign_workflow_router(workflow: CampaignWorkflow, access):
 
     @router.post("/launch/export")
     def download_launch(campaign_id: str, data: LaunchDownload):
-        return Response(workflow.download_launch(campaign_id, data.choices, data.details.model_dump()),
+        return Response(workflow.download_launch(campaign_id, data.choices, data.details.model_dump(), data.handoff),
                         media_type="application/zip",
                         headers={"Content-Disposition": 'attachment; filename="launch-package.zip"'})
 

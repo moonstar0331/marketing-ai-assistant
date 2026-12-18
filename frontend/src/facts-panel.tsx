@@ -3,6 +3,7 @@ import { AlertModal } from './modal';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, quickLink, type RequestApi } from './api';
 import { evidenceLink, type ContentIndex, type Fact } from './editorial-types';
 import { GenerationPanel } from './generation-panel';
+import { FactChangesPanel } from './fact-changes';
 import { sourceLabel } from './source-viewer';
 
 const statusLabels = { unreviewed: '확인 전', needs_review: '확인 필요', confirmed: '확인 완료' };
@@ -97,6 +98,8 @@ export function FactsPanel({ campaignId, request, quickTool, documentRevision, o
         </details>)}
       </div>
     </section>
+    <FactChangesPanel id={campaignId} request={request} quickTool={quickTool}
+      snapshot={`${documentRevision ?? ''}/${facts.map(fact => fact.scope + (fact.confirmed?.id ?? '')).join(',')}`} />
     {content && <details className="context-disclosure" open={showQuestion} onToggle={event => setShowQuestion(event.currentTarget.open)}>
       <summary>자료에 질문하기</summary>
       <GenerationPanel campaignId={campaignId} request={request} content={content} refreshKey={saved} selectedQuestion={followUp} />

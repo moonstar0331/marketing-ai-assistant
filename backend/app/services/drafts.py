@@ -8,6 +8,7 @@ from docx import Document
 from docx.oxml.ns import qn
 from docx.shared import Mm, Pt
 
+from app.book_metadata import LAUNCH_FIELDS
 from app.db.catalog import now
 from app.db.database import connection, transaction
 from app.db.documents import Conflict
@@ -16,6 +17,7 @@ from app.services.channels import CHANNELS, DEFAULT_BLOCKED, PRESS_COPY_FIELDS, 
 from app.services.facts import Facts, active_evidence
 from app.services.press_request_docx import request_layout
 from app.services.press_requests import press_starter, recommended_press_sources, request_length_notes
+from app.services.review_handoff import handoff_checklist, zip_outputs
 
 
 def _loads_revision(row) -> dict:
@@ -236,8 +238,15 @@ class Drafts:
                 raise Conflict("현재 편집본을 검토 완료로 표시한 뒤 내보내 주세요.")
             if kind == "docx" and draft["channel"] not in {"press", PRESS_REQUEST}:
                 raise Conflict("Word 내보내기는 보도자료 요청서와 보도자료에서 사용할 수 있습니다.")
+            if kind == "handoff" and draft["channel"] != PRESS_REQUEST:
+                raise Conflict("검토 전달 묶음은 보도자료 요청서에서 사용할 수 있습니다.")
             sections = [(label, revision["fields"][key]) for key, label in CHANNELS[draft["channel"]].fields.items() if revision["fields"][key]]
-            document = _render_export(sections, kind, channel=draft["channel"], fields=revision["fields"])
+            document = _render_export(sections, "docx" if kind == "handoff" else kind, channel=draft["channel"], fields=revision["fields"])
+            if kind == "handoff":
+                files = {"보도자료 요청서.docx": document}
+                facts = [row for row in self.facts.table(campaign_id, db) if row["field"] in LAUNCH_FIELDS]
+                files["검토 전달 목록.txt"] = handoff_checklist(files, revision["fields"], facts)
+                document = zip_outputs(files)
             db.execute("UPDATE drafts SET state = 'exported', exported_at = ? WHERE id = ?", (now(), draft_id))
         return document
 

@@ -4,6 +4,7 @@ import { campaignApi, campaignLink, errorMessage, jsonRequest, type DocumentSumm
 import { CampaignSummary, type CampaignOverview } from './campaign-workflow';
 import { SourceViewer, extractionErrors } from './source-viewer';
 import { RemoveButton } from './trash';
+import { SharedFolder } from './shared-folder';
 
 export type ImportOutcome = { filename: string; error?: string; duplicate?: boolean; version?: Version };
 export const acceptedDocuments = '.pdf,.png,.jpg,.jpeg,.docx,.xlsx,.md,.txt';
@@ -57,9 +58,11 @@ export function DocumentsPanel({ campaignId, request, quickTool, onDocumentChang
   const selected = documents.flatMap(document => document.versions).find(version => version.id === selectedId);
   const documentState = documents.flatMap(document => document.versions.filter(item => item.active).map(item =>
     `${item.id}:${item.status}:${item.progress.completed}:${item.approved}`)).join(',');
+  const uploadedState = documents.flatMap(document => document.versions.filter(item => !item.active).map(item =>
+    `${item.id}:${item.status}:${item.progress.completed}`)).join(',');
   useEffect(() => {
-    onDocumentChange?.(`${documentState}/${summaryRevision}`);
-  }, [documentState, onDocumentChange, summaryRevision]);
+    onDocumentChange?.(`${documentState}/${uploadedState}/${summaryRevision}`);
+  }, [documentState, onDocumentChange, summaryRevision, uploadedState]);
   useEffect(() => {
     if (!showSummary || !documentState) { setOverview(undefined); return; }
     const controller = new AbortController();
@@ -86,10 +89,7 @@ export function DocumentsPanel({ campaignId, request, quickTool, onDocumentChang
     }
   }
 
-  async function importFiles(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
+  async function importFiles(data: FormData) {
     const query = target ? `?document_id=${encodeURIComponent(target)}` : '';
     setUploading(true);
     setError('');
@@ -99,9 +99,9 @@ export function DocumentsPanel({ campaignId, request, quickTool, onDocumentChang
       setOutcomes(result);
       const version = result.find(item => item.version)?.version;
       if (version && !quick) setSelectedId(version.id);
-      form.reset();
       await refresh();
-    } catch (error) { setError(errorMessage(error)); }
+      return result.every(item => !item.error);
+    } catch (error) { setError(errorMessage(error)); return false; }
     finally { setUploading(false); }
   }
 
@@ -137,18 +137,23 @@ export function DocumentsPanel({ campaignId, request, quickTool, onDocumentChang
 
   const upload = <>
     {!quickTool && <p className="subtle">교재 소개서, 원고, 스캔 이미지를 올리세요.</p>}
-    {!quickTool && documents.length > 0 && <details>
+    {documents.length > 0 && <details>
       <summary>등록 위치 {target ? '· 기존 자료의 새 버전' : '· 새 자료'}</summary>
       <label>등록 위치<select value={target} onChange={event => setTarget(event.target.value)}>
         <option value="">새 자료</option>
         {documents.map(document => <option key={document.id} value={document.id}>{document.title}의 새 버전</option>)}
       </select></label>
     </details>}
-    <form className="form-stack" onSubmit={importFiles}>
+    <form className="form-stack" onSubmit={async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      if (await importFiles(new FormData(form))) form.reset();
+    }}>
       <label>파일 선택<input required name="files" type="file" multiple={!target} accept={acceptedDocuments} aria-describedby="document-upload-hint" /></label>
       <small id="document-upload-hint">{documentUploadHint}</small>
       <button className="primary" disabled={uploading}>{uploading ? '올리는 중…' : quickTool ? '파일 추가' : '파일 등록'}</button>
     </form>
+    <SharedFolder key={target} accept={acceptedDocuments} busy={uploading} limit={target ? 1 : 12} onImport={importFiles} />
     <details className="spaced">
       <summary>텍스트 직접 입력</summary>
       <form className="form-stack" onSubmit={importText}>

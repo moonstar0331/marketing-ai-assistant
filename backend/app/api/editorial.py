@@ -69,7 +69,7 @@ class Publication(Current):
 
 
 class Export(Current):
-    format: Literal["txt", "md", "docx"]
+    format: Literal["txt", "md", "docx", "handoff"]
 
 
 class Preview(BaseModel):
@@ -226,9 +226,11 @@ def editorial_router(catalog: Catalog, documents: Documents, facts: Facts, draft
 
     @router.post(path + "/content/{draft_id}/export")
     def export(campaign_id: str, draft_id: str, data: Export):
-        mime = {"txt": "text/plain", "md": "text/markdown", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+        mime = {"txt": "text/plain", "md": "text/markdown", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "handoff": "application/zip"}
+        extension = "zip" if data.format == "handoff" else data.format
         return Response(drafts.export(campaign_id, draft_id, data.expected_revision_id, data.format), media_type=mime[data.format],
-                        headers={"Content-Disposition": f'attachment; filename="draft-{data.expected_revision_id}.{data.format}"'})
+                        headers={"Content-Disposition": f'attachment; filename="draft-{data.expected_revision_id}.{extension}"'})
 
     @router.get(path + "/generation/options")
     def options(campaign_id: str):

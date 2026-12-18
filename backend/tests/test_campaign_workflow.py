@@ -181,6 +181,16 @@ class CampaignWorkflowTests(unittest.TestCase):
             document = Document(io.BytesIO(archive.read(docx)))
             values = {cell.text for row in document.tables[0].rows for cell in row.cells}
             self.assertTrue(set(details.values()) <= values)
+        handoff = self.client.post(launch + "/export", headers=self.headers,
+                                   json={"choices": choices, "details": details, "handoff": True})
+        self.assertEqual(handoff.status_code, 200)
+        with ZipFile(io.BytesIO(handoff.content)) as archive:
+            checklist = archive.read("검토 전달 목록.txt").decode("utf-8-sig")
+            self.assertEqual(len(archive.namelist()), 3)
+            self.assertIn("교재 표지.jpg", checklist)
+            self.assertIn("출간일", checklist)
+            self.assertTrue(any("21" in name and name in checklist for name in archive.namelist()))
+        self.write("POST", launch + "/export", {"choices": choices[1:], "handoff": True}, 409)
         self.assertNotIn(work["id"], {item["id"] for item in self.client.get("/api/campaigns").json()})
         campaign = self.write("POST", f"/api/quick/{work['id']}/promote", {
             "title": "실전 수학 출간 홍보", "book_title": "실전 수학", "edition": "초판",
@@ -193,6 +203,53 @@ class CampaignWorkflowTests(unittest.TestCase):
                               if fact["field"] == "book_title")["confirmed"]["id"], confirmed["id"])
         self.assertEqual({item["run"]["id"] for item in self.client.get(workflow + "/proposals").json() if item["run"]},
                          {run["id"] for run in runs.values()})
+
+    def test_quick_banner_correction_uses_the_exact_candidate_and_keeps_original_result(self):
+        created = self.client.post("/api/quick", headers=self.headers, files={
+            "files": ("서지.txt", "교재명: 실전 수학\n문항 수: 120문항\n구성: 상세 해설".encode()),
+        }).json()
+        version = created["outcomes"][0]["version"]
+        path = f"/api/campaigns/{created['work']['id']}"
+        workflow = path + "/workflow"
+        self.wait(lambda result: bool(result["documents"]), workflow + "/overview")
+
+        def confirm_count(value):
+            fact = next(item for item in self.client.get(path + "/facts").json() if item["field"] == "items")
+            chosen = next(candidate for candidate in fact["candidates"] if candidate["value"] == value)
+            return self.write("POST", path + "/facts/items/confirm", {
+                "candidate_id": chosen["id"], "scope": fact["scope"], "reviewer": "검토자", "reason": "서지",
+            })["confirmed"]["source"]["revision_id"]
+
+        old = confirm_count("120")
+        self.banner_output = {"variants": [
+            {"copy": copy, "citations": [old]} for copy in ("해설로 오답 정리", "문제 120문항 실전 대비", "실전 연습과 해설")
+        ], "questions": []}
+        self.write("PUT", "/api/gpt/settings", {"enabled": True, "approved": True})
+        cards = self.write("POST", workflow + "/proposals/preview", {
+            "channels": ["banner21"], "provider": "openai", "source_ids": [old], "authorize_sources": True, "launch_package": True,
+        }, 201)
+        run = next(item["run"] for item in cards if item["channel"] == "banner21")
+        self.write("POST", workflow + "/proposals/start?launch_package=true", {"requests": [
+            {"id": run["id"], "confirmation": run["external_payload_digest"]},
+        ]})
+        self.wait(lambda cards: any(item["run"] and item["run"]["status"] == "succeeded" for item in cards), workflow + "/proposals")
+        replacement = self.write("POST", path + "/documents/text", {
+            "title": "수정 서지", "document_id": version["document_id"], "text": "교재명: 실전 수학\n문항 수: 125문항\n구성: 상세 해설",
+        }, 201)["version"]
+        self.wait(lambda docs: any(item["id"] == replacement["id"] and item["status"] == "completed"
+                                   for doc in docs for item in doc["versions"]), path + "/documents")
+        self.write("PATCH", f"{path}/versions/{replacement['id']}", {"activate": True})
+        new = confirm_count("125")
+        changes = self.client.get(path + "/fact-changes").json()
+        changed = next(item for item in changes["impacts"] if item["run_id"] == run["id"] and item["blocks"])
+        self.assertEqual(changed["variant_index"], 1)
+        saved = self.write("POST", path + "/fact-changes/apply", {"key": changed["key"], "blocks": [0]})
+        revision = self.client.get(f"{path}/content/{saved['draft_id']}").json()["revision"]
+        self.assertEqual(revision["fields"]["copy"], "문제 125문항 실전 대비")
+        self.assertEqual(revision["citations"], [new])
+        result = self.client.get(f"{path}/generation/{run['id']}").json()["result"]
+        self.assertEqual(result["variants"][1]["copy"], "문제 120문항 실전 대비")
+        self.assertEqual(result["applied_variant_index"], 1)
 
     def test_quick_upload_to_summary_and_download_without_campaign_registration(self):
         invalid = self.client.post("/api/quick", files={"files": ("자료.exe", b"invalid")}, headers=self.headers)

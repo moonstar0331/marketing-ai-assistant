@@ -11,6 +11,7 @@ from app.api.ads import ads_router
 from app.api.campaign_workflow import campaign_workflow_router
 from app.api.campaigns import build_router
 from app.api.editorial import editorial_router
+from app.api.editorial_followthrough import followthrough_router
 from app.api.external import CHATGPT_COOKIE, external_router
 from app.api.gpt_workspace import gpt_workspace_router
 from app.api.recovery import recovery_router
@@ -178,6 +179,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
 
     app.include_router(build_router(catalog, documents, search, writable_session))
     app.include_router(editorial_router(catalog, documents, facts, drafts, generation, ads, writable_session))
+    app.include_router(followthrough_router(drafts, writable_session))
     app.include_router(campaign_workflow_router(CampaignWorkflow(generation, drafts), writable_session))
     app.include_router(external_router(external, writable_session))
     app.include_router(gpt_workspace_router(gpt_workspace, writable_session))

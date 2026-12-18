@@ -16,7 +16,7 @@ MODEL_ERRORS = (httpx.HTTPError, ValueError, KeyError, TypeError, OverflowError)
 SOURCE_ROWS = """
     SELECT r.id AS revision_id, r.text, r.normalized, r.locator, r.needs_review, r.revision, r.method,
            b.id AS block_id, b.unit_key, v.id AS version_id, v.version, v.filename,
-           d.campaign_id, d.title AS document_title, c.title AS campaign_title,
+           d.id AS document_id, d.campaign_id, d.title AS document_title, c.title AS campaign_title,
            e.label AS edition, bk.title AS book_title, v.approved, r.external_allowed
     FROM source_revisions r JOIN source_blocks b ON b.current_revision_id = r.id
     JOIN document_versions v ON v.id = b.version_id JOIN documents d ON d.id = v.document_id

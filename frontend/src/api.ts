@@ -14,6 +14,12 @@ export function quickLink(id?: string, parameters = new URLSearchParams()) {
   return `/quick${id ? `/${encodeURIComponent(id)}` : ''}${query ? `?${query}` : ''}`;
 }
 
+export function editorLink(id: string, quick: boolean, parameters = new URLSearchParams()) {
+  const query = new URLSearchParams(parameters);
+  query.set(quick ? 'tool' : 'tab', quick ? 'edit' : 'content');
+  return quick ? quickLink(id, query) : campaignLink(id, query);
+}
+
 export function jsonRequest(method: string, data: unknown): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) };
 }

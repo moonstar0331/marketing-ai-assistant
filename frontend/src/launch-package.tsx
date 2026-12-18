@@ -4,7 +4,7 @@ import type { Fact, GenerationRun } from './editorial-types';
 import { AlertModal } from './modal';
 
 export type LaunchChoice = { id: string; variant_index?: number };
-export type LaunchSelection = LaunchChoice & { label: string; copy?: string };
+export type LaunchSelection = LaunchChoice & { label: string; channel: string; copy?: string };
 type LaunchDefaults = { department: string; contact: string };
 
 export function downloadBlob(blob: Blob, filename: string) {
@@ -33,20 +33,21 @@ export function LaunchExport({ path, request, selections, includesRequest, onRem
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
-    const saveDefaults = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'defaults';
+    const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value');
     setError('');
     setStatus('');
     setBusy(true);
     try {
-      if (saveDefaults) {
+      if (action === 'defaults') {
         setDefaults(await request<LaunchDefaults>('/api/launch/defaults', jsonRequest('PUT', {
           department: values.department, contact: values.contact,
         })));
         setStatus('다음 출간 홍보 작업에 사용할 기본값을 저장했습니다.');
       } else {
         const choices = selections.map(({ id, variant_index }) => ({ id, variant_index }));
-        const zip = await request<Blob>(`${path}/launch/export`, jsonRequest('POST', { choices, details: values }));
-        downloadBlob(zip, '출간 홍보 묶음.zip');
+        const handoff = action === 'handoff';
+        const zip = await request<Blob>(`${path}/launch/export`, jsonRequest('POST', { choices, details: values, handoff }));
+        downloadBlob(zip, handoff ? '출간 홍보 검토 전달.zip' : '출간 홍보 묶음.zip');
       }
     } catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
@@ -74,6 +75,9 @@ export function LaunchExport({ path, request, selections, includesRequest, onRem
         <button type="submit" className="primary" disabled={busy || !selections.length || (includesRequest && !defaults)}>
           {selections.length ? `선택한 결과 ${selections.length}종 ZIP 내려받기` : '선택한 결과 ZIP 내려받기'}
         </button>
+        {selections.some(item => item.channel === 'press_request') && <button type="submit" value="handoff" disabled={busy || !defaults}>
+          검토 전달 목록과 함께 내려받기
+        </button>}
         {includesRequest && defaults && <button type="submit" value="defaults" className="ghost" disabled={busy}>
           부서와 담당자를 기본값으로 저장
         </button>}

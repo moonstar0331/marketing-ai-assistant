@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertModal } from './modal';
 import { BannerChoices } from './banner-choices';
-import { campaignApi, campaignLink, errorMessage, jsonRequest, quickLink, type RequestApi } from './api';
+import { campaignApi, campaignLink, editorLink, errorMessage, jsonRequest, quickLink, type RequestApi } from './api';
 import { evidenceLink, type Candidate, type Evidence, type Fact, type GenerationProvider, type GenerationRun } from './editorial-types';
 import type { ExternalStatus } from './external-settings';
 import { downloadBlob, LaunchExport, packageResult, type LaunchChoice, type LaunchSelection } from './launch-package';
 import { sourceLabel } from './source-viewer';
+import { SeriesPanel } from './series-panel';
 
 type Highlight = Evidence & { approved: boolean; external_allowed: boolean };
 export type CampaignOverview = {
@@ -286,6 +287,7 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
       </form>}
       <AlertModal message={error} />
     </section>
+    <SeriesPanel campaignId={campaignId} request={request} channel={quickSingle ? quickTool : undefined} />
     {!!previews.length && <section className="spaced-section form-stack external-preview" ref={previewArea} tabIndex={-1} aria-labelledby="bundle-preview-title">
       <h2 id="bundle-preview-title">{quickSingle ? '제안에 사용할 입력' : `제안에 사용할 입력 · ${previews.length}종`}</h2>
       {previews.map(({ label, run }, index) => <details key={run!.id} open={index === 0 || undefined}>
@@ -318,7 +320,8 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
         await request(`${campaign}/generation/${run.id}/apply`, jsonRequest('POST', {
           expected_revision_id: item.revision_id, variant_index: variantIndex,
         }));
-        await refresh();
+        if (quickTool && run.draft_id) window.location.assign(editorLink(campaignId, true, new URLSearchParams({ draft: run.draft_id })));
+        else await refresh();
       })} cancel={run => act(async () => {
         await request(`${campaign}/generation/${run.id}/cancel`, { method: 'POST' }); await refresh();
       })} />)}</div>
@@ -348,7 +351,7 @@ function ProposalCard({ item, campaignId, busy, quickTool, sendFeedback, apply, 
   useEffect(() => { setNotes(''); setCopyStatus(''); }, [result?.id]);
   const run = item.run;
   const working = !!run && ['preview', 'running', 'queued'].includes(run.status);
-  const editLink = run?.draft_id && campaignLink(campaignId, new URLSearchParams({ tab: 'content', draft: run.draft_id }));
+  const editLink = run?.draft_id && editorLink(campaignId, Boolean(quickTool), new URLSearchParams({ draft: run.draft_id }));
   return <section className="task-panel form-stack proposal-card" aria-label={`${item.label} 제안`}>
     <div className="section-heading"><h3>{item.label}</h3>{run && <span className="chip proposal-state" data-status={run.status}>{statuses[run.status]}</span>}</div>
     {run?.error && <AlertModal key={run.id} title={`${item.label} 제안 오류`} message={run.error} />}
@@ -373,12 +376,20 @@ function ProposalCard({ item, campaignId, busy, quickTool, sendFeedback, apply, 
       {chooseDownload && <label className="check">
         <input type="checkbox" checked={downloadChoice?.id === result.id && downloadChoice?.variant_index === (variants ? selected : undefined)}
           onChange={event => chooseDownload(event.target.checked ? {
-            id: result.id, label: item.label, variant_index: variants ? selected : undefined,
+            id: result.id, label: item.label, channel: item.channel, variant_index: variants ? selected : undefined,
             copy: variants?.[selected]?.copy ?? result.result?.fields?.copy,
           } : undefined)} />
         {variants ? `${selected + 1}번 후보를 내려받기 목록에 추가` : '이 결과를 내려받기 목록에 추가'}
       </label>}
-      {quickTool === 'launch' && !chooseDownload && <p className="subtle">현재 확정 사실에 맞춰 다시 제안하면 묶음으로 내려받을 수 있습니다.</p>}
+      {quickTool === 'launch' && !chooseDownload && !result.applied_revision_id &&
+        <p className="subtle"><a href={`${quickLink(campaignId, new URLSearchParams({ tool: 'facts' }))}#fact-changes`}>자료 변경 검토</a>
+          {' · 현재 확정 사실에 맞춰 다시 제안하면 묶음으로 내려받을 수 있습니다.'}</p>}
+      {quickTool && <div className="actions">
+        {!result.applied_revision_id && result.base_revision_id === item.revision_id && (quickTool !== 'launch' || chooseDownload) &&
+          <button type="button" disabled={busy || working}
+          onClick={() => void apply(result, variants ? selected : undefined)}>편집본으로 검토</button>}
+        {result.applied_revision_id && editLink && <a href={editLink}>저장한 편집본 검토</a>}
+      </div>}
       {quickTool ? !variants && <div className="actions">
         <button type="button" onClick={() => {
           const text = Object.values(result.result!.fields!).filter(value => value.trim()).join('\n\n');

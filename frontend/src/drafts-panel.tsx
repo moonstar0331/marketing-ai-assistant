@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertModal } from './modal';
-import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
+import { campaignApi, campaignLink, editorLink, errorMessage, jsonRequest, quickLink, type RequestApi } from './api';
 import { draftStates, evidenceLink, type ContentIndex, type DraftDetail, type DraftState, type GenerationOptions, type Revision } from './editorial-types';
 import { AdContextCard } from './ad-context';
 import { ExternalPermission } from './external-permission';
@@ -8,6 +8,7 @@ import { GenerationPanel } from './generation-panel';
 import { sourceLabel } from './source-viewer';
 import { ViewSwitch } from './view-switch';
 import { RemoveButton } from './trash';
+import { SeriesPanel } from './series-panel';
 
 type Edit = Pick<Revision, 'fields' | 'rules' | 'citations'>;
 const editable = (revision: Revision): Edit => ({ fields: revision.fields, rules: revision.rules, citations: revision.citations });
@@ -16,7 +17,7 @@ const editorViews = [
 ] as const;
 type EditorView = typeof editorViews[number]['key'];
 
-export function DraftsPanel({ campaignId, request }: { campaignId: string; request: RequestApi }) {
+export function DraftsPanel({ campaignId, request, quick = false }: { campaignId: string; request: RequestApi; quick?: boolean }) {
   const query = new URLSearchParams(window.location.search);
   const [index, setIndex] = useState<ContentIndex>();
   const [options, setOptions] = useState<GenerationOptions>();
@@ -45,19 +46,20 @@ export function DraftsPanel({ campaignId, request }: { campaignId: string; reque
     setError('');
     try {
       const created = await request<DraftDetail>(path, jsonRequest('POST', { channel }));
-      const next = new URLSearchParams({ tab: 'content', draft: created.id });
+      const next = new URLSearchParams({ draft: created.id });
       const from = query.get('from');
       if (from) next.set('from', from);
-      window.location.assign(campaignLink(campaignId, next));
+      window.location.assign(editorLink(campaignId, quick, next));
     } catch (error) { setError(errorMessage(error)); setCreating(false); }
   }
 
   if (!index || (linked && (!selected || !options))) return <>
     {error ? <AlertModal title="문구를 열 수 없습니다" message={error} /> : <p role="status">문구를 불러오는 중입니다.</p>}
-    {error && linked && <a href={campaignLink(campaignId, new URLSearchParams({ tab: 'content' }))}>문구 목록으로 돌아가기</a>}
+    {error && linked && <a href={editorLink(campaignId, quick)}>문구 목록으로 돌아가기</a>}
   </>;
   if (selected && options) {
-    return <DraftEditor key={selected.id} initial={selected} request={request} campaignId={campaignId} content={index} options={options} onChange={refresh} />;
+    return <DraftEditor key={selected.id} initial={selected} request={request} campaignId={campaignId} quick={quick}
+      content={index} options={options} onChange={refresh} />;
   }
   const createOpen = showCreate || index.drafts.length === 0;
   return (
@@ -75,7 +77,7 @@ export function DraftsPanel({ campaignId, request }: { campaignId: string; reque
       {removed && <p role="status">문구를 휴지통으로 이동했습니다. <a href="/settings#trash-title">휴지통 열기</a></p>}
       <ul className="plain-list">
         {index.drafts.map(item => <li key={item.id} className="work-list-row removable-row">
-          <a href={campaignLink(campaignId, new URLSearchParams({ tab: 'content', draft: item.id }))}>
+          <a href={editorLink(campaignId, quick, new URLSearchParams({ draft: item.id }))}>
             <strong>{item.fields.title || item.fields.copy || item.fields.body || '작성 중인 문구'}</strong>
             <small>{index.templates[item.channel].name} · {draftStates[item.state]}</small>
           </a>
@@ -92,9 +94,9 @@ export function DraftsPanel({ campaignId, request }: { campaignId: string; reque
   );
 }
 
-function DraftEditor({ initial, request, campaignId, content, options, onChange }: {
+function DraftEditor({ initial, request, campaignId, content, options, onChange, quick }: {
   initial: DraftDetail; request: RequestApi; campaignId: string; content: ContentIndex; options: GenerationOptions;
-  onChange: () => Promise<void>;
+  onChange: () => Promise<void>; quick: boolean;
 }) {
   const [detail, setDetail] = useState(initial);
   const [edit, setEdit] = useState(() => editable(initial.revision));
@@ -208,7 +210,7 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
     } finally { setBusy(false); }
   }
 
-  async function exportFile(format: 'txt' | 'md' | 'docx', copy = false) {
+  async function exportFile(format: 'txt' | 'md' | 'docx' | 'handoff', copy = false) {
     await action(async expected => {
       const blob = await request<Blob>(`${path}/export`, jsonRequest('POST', { expected_revision_id: expected, format }));
       accept(await request<DraftDetail>(path));
@@ -220,7 +222,7 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${template.name}-${expected}.${format}`;
+      link.download = format === 'handoff' ? '출간 홍보 검토 전달.zip' : `${template.name}-${expected}.${format}`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
@@ -248,13 +250,26 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
   const reusable = content.reusable.filter(item => item.draft_id !== detail.id && Object.keys(item.fields).length);
   return <>
     <div className="editor-heading">
-      <a className="back-link" href={campaignLink(campaignId, new URLSearchParams({ tab: 'content' }))}>← 문구 목록</a>
+      <a className="back-link" href={editorLink(campaignId, quick)}>← 문구 목록</a>
       <div className="section-heading"><h2>{template.name}</h2><span className="chip">{draftStates[detail.state]} · {detail.revision.version}차</span></div>
     </div>
     {pressRequest && <p className="subtle">유관부서 참고자료를 바탕으로 언론보도 담당자에게 전달할 요청서를 작성합니다.</p>}
     <ViewSwitch label="문구 작업" views={editorViews} current={view} onChange={setView} />
     {status && <p role="status">{status}</p>}
     <AlertModal message={error} />
+    <SeriesPanel campaignId={campaignId} request={request} channel={detail.channel}
+      approved={approved ? { id: detail.id, revision: detail.current_revision_id,
+        fields: Object.fromEntries(Object.entries(detail.revision.fields).filter(([, text]) => text.trim())) } : undefined}
+      onUseBlocked={words => {
+        const blocked = [...new Set([...edit.rules.blocked, ...words])];
+        if (blocked.length > 30 || blocked.join(', ').length > 800) {
+          setError('현재 편집본의 금칙어는 최대 30개, 입력창 기준 800자입니다. 적용할 단어를 직접 선택해 주세요.');
+          return;
+        }
+        setEdit(current => ({ ...current, rules: { ...current.rules, blocked } }));
+        setView('write');
+        setStatus('제품군의 금칙어를 편집본에 추가했습니다.');
+      }} />
     {detail.ad_context && <details className="context-disclosure">
       <summary>광고 성과 근거 · {detail.ad_context.label}</summary>
       <AdContextCard campaignId={campaignId} context={detail.ad_context} />
@@ -290,7 +305,7 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
                   if (Number.isInteger(limit) && limit >= 1 && limit <= 500) setEdit(value => ({ ...value, rules: { ...value.rules, limits: { ...value.rules.limits, [key]: limit } } }));
                 }} />
               </label>)}
-              <label>금칙어, 쉼표로 구분<input key={detail.id} defaultValue={edit.rules.blocked.join(', ')} maxLength={800}
+              <label>금칙어, 쉼표로 구분<input key={edit.rules.blocked.join(', ')} defaultValue={edit.rules.blocked.join(', ')} maxLength={800}
                 onBlur={event => setEdit(value => ({ ...value, rules: { ...value.rules, blocked: event.target.value.split(',').map(word => word.trim()).filter(Boolean).slice(0, 30) } }))} /></label>
             </details>
             <details><summary>원문 근거 선택 · {edit.citations.length}개</summary>
@@ -299,7 +314,7 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
                   const checked = event.target.checked;
                   setEdit(value => ({ ...value, citations: checked ? [...value.citations, item.revision_id] : value.citations.filter(id => id !== item.revision_id) }));
                 }} />{item.text.slice(0, 120)}</label>
-                <a href={evidenceLink(item)}>{item.filename} · {sourceLabel(item.locator)}</a>
+                <a href={evidenceLink(item, quick ? 'edit' : undefined)}>{item.filename} · {sourceLabel(item.locator)}</a>
               </div>)}
               {edit.citations.filter(id => !options.sources.some(item => item.revision_id === id)).map(id => <label key={id} className="check">
                 <input type="checkbox" checked onChange={() => setEdit(value => ({ ...value, citations: value.citations.filter(value => value !== id) }))} />이전 근거 {id}
@@ -335,12 +350,14 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
         {detail.validation.errors.length > 0 && <button onClick={() => setView('write')}>문구 수정</button>}
         {!approved && <button className="primary" disabled={busy || detail.validation.errors.length > 0}
           onClick={() => void saveReview('reviewed', detail.review_note, detail.review_on)}>검토 완료로 표시</button>}
-        <a className="button ghost" href={campaignLink(campaignId, new URLSearchParams({ tab: 'facts' }))}>교재 사실표 확인</a>
+        <a className="button ghost" href={quick ? quickLink(campaignId, new URLSearchParams({ tool: 'facts' }))
+          : campaignLink(campaignId, new URLSearchParams({ tab: 'facts' }))}>교재 사실표 확인</a>
       </div>
       <h3>파일 저장과 복사</h3>
       {!approved && <p className="subtle">검토 완료로 표시하면 문구를 복사하거나 내려받을 수 있습니다.</p>}
       <div className="actions">
         {hasWord && <button className="primary" disabled={busy || !approved} onClick={() => void exportFile('docx')}>{pressRequest ? '보도자료 요청서 Word 다운로드' : 'Word 다운로드'}</button>}
+        {pressRequest && <button disabled={busy || !approved} onClick={() => void exportFile('handoff')}>검토 전달 ZIP 내려받기</button>}
         <button className={hasWord ? undefined : 'primary'} disabled={busy || !approved} onClick={() => void exportFile('txt', true)}>문구 복사</button>
         <button disabled={busy || !approved} onClick={() => void exportFile('txt')}>텍스트 다운로드</button>
         <button disabled={busy || !approved} onClick={() => void exportFile('md')}>Markdown 다운로드</button>

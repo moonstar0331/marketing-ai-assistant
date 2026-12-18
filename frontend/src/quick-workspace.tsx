@@ -1,10 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { campaignApi, errorMessage, quickLink, type Campaign, type RequestApi } from './api';
 import { CampaignProposals } from './campaign-workflow';
 import { acceptedDocuments, documentUploadHint, DocumentsPanel, type ImportOutcome } from './documents';
+import { DraftsPanel } from './drafts-panel';
 import { FactsPanel } from './facts-panel';
 import { PromoteQuick } from './launch-package';
 import { AlertModal } from './modal';
+import { SharedFolder } from './shared-folder';
 import { RemoveButton } from './trash';
 
 const tools = {
@@ -15,6 +17,7 @@ const tools = {
   press: '보도자료',
   banner15: '배너 15자',
   banner21: '배너 21자',
+  edit: '문구 편집·검토',
 } as const;
 type QuickTool = keyof typeof tools;
 const toolIds = Object.keys(tools) as QuickTool[];
@@ -26,7 +29,7 @@ function selectedTool(): QuickTool {
 
 export function QuickStartLinks() {
   return <nav className="quick-links" aria-labelledby="home-quick-title">
-    {toolIds.map(id => <a className="button" key={id} href={quickLink(undefined, new URLSearchParams({ tool: id }))}><span>{tools[id]}</span></a>)}
+    {toolIds.filter(id => id !== 'edit').map(id => <a className="button" key={id} href={quickLink(undefined, new URLSearchParams({ tool: id }))}><span>{tools[id]}</span></a>)}
   </nav>;
 }
 
@@ -54,24 +57,29 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
     setTool(id);
     const query = new URLSearchParams(window.location.search);
     query.set('tool', id);
+    if (id !== 'edit') {
+      query.delete('draft');
+      query.delete('revision');
+      query.delete('step');
+    }
     window.history.replaceState(null, '', quickLink(work?.id, query));
   }
 
-  async function upload(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function upload(data: FormData) {
     setUploading(true);
     setError('');
     setOutcomes([]);
     try {
       const result = await request<{ work: Campaign | null; outcomes: ImportOutcome[] }>('/api/quick', {
-        method: 'POST', body: new FormData(event.currentTarget),
+        method: 'POST', body: data,
       });
       setOutcomes(result.outcomes.filter(item => item.error));
       if (result.work) {
         window.history.replaceState(null, '', quickLink(result.work.id, new URLSearchParams({ tool })));
         setWork(result.work);
       }
-    } catch (failure) { setError(errorMessage(failure)); }
+      return Boolean(result.work);
+    } catch (failure) { setError(errorMessage(failure)); return false; }
     finally { setUploading(false); }
   }
 
@@ -79,7 +87,7 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
     <div className="page-heading">
       <div><h1>빠른 작업</h1>{work && <p className="subtle">{work.title}</p>}</div>
       {work && <div className="actions page-actions">
-        <a className="button" href={quickLink(undefined, new URLSearchParams({ tool }))}>새 작업</a>
+      <a className="button" href={quickLink(undefined, new URLSearchParams({ tool: tool === 'edit' ? 'launch' : tool }))}>새 작업</a>
         <RemoveButton request={request} url={campaignApi(work.id)} label="빠른 작업 삭제" title={work.title}
           description="이 작업에 올린 자료와 만든 제안이 함께 이동합니다."
           onError={setError} onRemoved={() => window.location.assign(quickLink())} />
@@ -87,7 +95,7 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
     </div>
     <AlertModal message={error} />
     {(!workId || work) && <nav className="quick-switch" aria-label="할 작업">
-      {toolIds.map(id => <button type="button" className={id === tool ? 'primary' : ''} aria-pressed={id === tool}
+      {toolIds.filter(id => id !== 'edit' || work).map(id => <button type="button" className={id === tool ? 'primary' : ''} aria-pressed={id === tool}
         key={id} disabled={uploading} onClick={() => chooseTool(id)}>{tools[id]}</button>)}
     </nav>}
     {outcomes.length > 0 && <ul className="plain-list status-message error-text" role="status">
@@ -97,7 +105,8 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
       <DocumentsPanel campaignId={work.id} request={request} quickTool={tool} onDocumentChange={setDocumentRevision} />
       {tool === 'facts' && <FactsPanel campaignId={work.id} request={request} quickTool={tool}
         documentRevision={documentRevision} onLaunch={() => chooseTool('launch')} />}
-      {tool !== 'summary' && tool !== 'facts' && <CampaignProposals key={tool} campaignId={work.id} request={request} quickTool={tool}
+      {tool === 'edit' && <DraftsPanel campaignId={work.id} request={request} quick />}
+      {tool !== 'summary' && tool !== 'facts' && tool !== 'edit' && <CampaignProposals key={tool} campaignId={work.id} request={request} quickTool={tool}
         documentRevision={documentRevision} />}
       {tool === 'launch' && <PromoteQuick work={work} request={request} />}
     </> : workId ? (error ? <a href={quickLink()}>빠른 작업 목록으로 돌아가기</a>
@@ -105,11 +114,15 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
       <section className="quick-upload" aria-labelledby="quick-upload-title">
         <h2 id="quick-upload-title">참고자료 올리기</h2>
         <p className="subtle" id="quick-upload-hint">교재 소개서나 원고를 올리면 바로 작업할 수 있습니다. PDF, Word, Excel, 이미지, 텍스트 파일을 여러 개 선택할 수 있습니다.</p>
-        <form className="form-stack" onSubmit={event => void upload(event)}>
+        <form className="form-stack" onSubmit={event => {
+          event.preventDefault();
+          void upload(new FormData(event.currentTarget));
+        }}>
           <label>파일 선택<input type="file" name="files" required multiple accept={acceptedDocuments} aria-describedby="quick-upload-hint quick-upload-limit" /></label>
           <small id="quick-upload-limit">{documentUploadHint}</small>
           <button className="primary" disabled={uploading}>{uploading ? '파일 올리는 중…' : '파일 올리기'}</button>
         </form>
+        <SharedFolder accept={acceptedDocuments} busy={uploading} onImport={upload} />
       </section>
       {!!history?.length && <section className="quick-history" aria-labelledby="quick-history-title">
         <h2 id="quick-history-title">이전 작업</h2>
