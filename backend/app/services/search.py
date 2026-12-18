@@ -63,8 +63,8 @@ class Search:
         campaign = self.catalog.campaign(campaign_id)
         sql = SOURCE_SELECT
         params = [campaign_id]
-        if include_editions:
-            sql += " AND (d.campaign_id = ? OR (e.book_id = ? AND e.id <> ?))"
+        if include_editions and not campaign["quick"]:
+            sql += " AND (d.campaign_id = ? OR (c.quick = 0 AND e.book_id = ? AND e.id <> ?))"
             params.extend((campaign["book_id"], campaign["edition_id"]))
         else:
             sql += " AND d.campaign_id = ?"

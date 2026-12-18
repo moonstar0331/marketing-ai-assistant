@@ -5,6 +5,7 @@ import { CampaignDetail, Campaigns, NewCampaign } from './campaigns';
 import { GPTWorkspace } from './gpt-workspace';
 import { Logo } from './logo';
 import { AlertModal, ModalProvider } from './modal';
+import { QuickWorkspace } from './quick-workspace';
 import { SettingsPage } from './settings-page';
 import { applyTheme, initialTheme, useTheme } from './theme';
 import { WorkspaceHome } from './workspace-home';
@@ -41,6 +42,8 @@ function App() {
   const campaignId = campaign ? pathname.split('/')[2] : undefined;
   const settings = pathname === '/settings';
   const gpt = pathname === '/gpt';
+  const quick = pathname === '/quick' || pathname.startsWith('/quick/');
+  const quickId = quick ? pathname.split('/')[2] : undefined;
   const csrf = screen.state === 'ready' ? screen.csrfToken : '';
   const request = useMemo(() => localApi(csrf), [csrf]);
 
@@ -57,7 +60,8 @@ function App() {
       <header className="app-header">
         <a className="brand" href="/" aria-label="EToos 교재 마케팅 작업실 홈"><Logo /><span className="brand-sub">교재 마케팅 작업실</span></a>
         {screen.state === 'ready' && <nav aria-label="주 메뉴">
-          <a href="/" aria-current={!campaign && !settings && !gpt ? 'page' : undefined}>홈</a>
+          <a href="/" aria-current={!campaign && !settings && !gpt && !quick ? 'page' : undefined}>홈</a>
+          <a href="/quick" aria-current={quick ? 'page' : undefined}>빠른 작업</a>
           <a href="/gpt" aria-current={gpt ? 'page' : undefined}>GPT 작업실</a>
           <a href="/campaigns" aria-current={campaign ? 'page' : undefined}>캠페인</a>
           <a href="/settings" aria-current={settings ? 'page' : undefined}>설정</a>
@@ -83,7 +87,8 @@ function App() {
             : campaignId ? <CampaignDetail id={campaignId} request={request} /> : <Campaigns request={request} />)}
           {settings && <SettingsPage request={request} />}
           {gpt && <GPTWorkspace request={request} csrf={csrf} />}
-          {!campaign && !settings && !gpt && <WorkspaceHome request={request} />}
+          {quick && <QuickWorkspace workId={quickId} request={request} />}
+          {!campaign && !settings && !gpt && !quick && <WorkspaceHome request={request} />}
         </>}
       </main>
     </>

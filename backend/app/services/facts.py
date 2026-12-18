@@ -51,7 +51,7 @@ def _candidates(evidence: list[dict]) -> dict[str, list[dict]]:
             elif not values and field in UNLABELED:
                 values = UNLABELED[field].findall(text)
             elif not values and field == "book_title" and source["locator"]["kind"] in {"docx_heading", "heading"}:
-                if source["book_title"] in text:
+                if source["book_title"] and source["book_title"] in text:
                     values = [source["book_title"]]
             for value in dict.fromkeys(value.strip() for value in values):
                 if value and len(value) <= 300:

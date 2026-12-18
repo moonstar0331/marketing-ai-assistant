@@ -18,9 +18,12 @@ class Catalog:
     def __init__(self, database: Path) -> None:
         self.database = database
 
-    def campaigns(self) -> list[dict]:
+    def campaigns(self, *, quick: bool = False) -> list[dict]:
         with connection(self.database) as db:
-            return [dict(row) for row in db.execute(CAMPAIGN_SELECT + " WHERE c.deleted_at IS NULL ORDER BY last_opened DESC, created_at DESC")]
+            return [dict(row) for row in db.execute(
+                CAMPAIGN_SELECT + " WHERE c.deleted_at IS NULL AND c.quick = ? ORDER BY last_opened DESC, created_at DESC",
+                (quick,),
+            )]
 
     def campaign(self, campaign_id: str) -> dict:
         with connection(self.database) as db:
@@ -29,7 +32,12 @@ class Catalog:
                 raise KeyError(campaign_id)
             return dict(row)
 
-    def create(self, book_title: str, edition: str, title: str, notes: str, release_date: str | None, deadline: str | None) -> dict:
+    def create_quick(self, title: str) -> dict:
+        # Each batch has its own edition so it cannot reuse another batch's reviewed drafts.
+        return self.create("", str(uuid4()), title, "", None, None, quick=True)
+
+    def create(self, book_title: str, edition: str, title: str, notes: str, release_date: str | None, deadline: str | None,
+               *, quick: bool = False) -> dict:
         campaign_id = str(uuid4())
         with transaction(self.database) as db:
             db.execute("INSERT INTO books VALUES (?, ?) ON CONFLICT(title) DO NOTHING", (str(uuid4()), book_title))
@@ -42,8 +50,8 @@ class Catalog:
             if release_date:
                 db.execute("UPDATE editions SET release_date = coalesce(release_date, ?) WHERE id = ?", (release_date, edition_id))
             db.execute(
-                "INSERT INTO campaigns (id, edition_id, title, notes, deadline, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (campaign_id, edition_id, title, notes, deadline, now()),
+                "INSERT INTO campaigns (id, edition_id, title, notes, deadline, created_at, quick) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (campaign_id, edition_id, title, notes, deadline, now(), quick),
             )
         return self.campaign(campaign_id)
 

@@ -241,6 +241,12 @@ class Drafts:
             db.execute("UPDATE drafts SET state = 'exported', exported_at = ? WHERE id = ?", (now(), draft_id))
         return document
 
+    @staticmethod
+    def proposal_docx(channel: str, proposal: dict[str, str]) -> bytes:
+        fields = {key: proposal.get(key, "") for key in CHANNELS[channel].fields}
+        sections = [(label, fields[key]) for key, label in CHANNELS[channel].fields.items() if fields[key]]
+        return _render_export(sections, "docx", channel=channel, fields=fields)
+
 
 def _render_export(sections: list[tuple[str, str]], kind: str, *, channel: str, fields: dict[str, str]) -> bytes:
     if kind != "docx":

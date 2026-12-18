@@ -29,18 +29,21 @@ function Keywords({ words }: { words: string[] }) {
   return words.length > 0 && <ul className="stats" aria-label="핵심 단어">{words.map(word => <li className="chip" key={word}>{word}</li>)}</ul>;
 }
 
-export function CampaignSummary({ campaignId, overview, processing }: { campaignId: string; overview?: CampaignOverview; processing: boolean }) {
+export function CampaignSummary({ campaignId, overview, processing, quickTool }: {
+  campaignId: string; overview?: CampaignOverview; processing: boolean; quickTool?: string;
+}) {
   return <section aria-labelledby="campaign-summary-title" className="spaced-section">
     <div className="section-heading"><h2 id="campaign-summary-title">자료 요약과 핵심 단어</h2>
-      {!!overview?.documents.length && <a className="button primary" href={campaignLink(campaignId, new URLSearchParams({ tab: 'proposals' }))}>이 자료로 AI 제안 받기</a>}
+      {!quickTool && !!overview?.documents.length && <a className="button primary" href={campaignLink(campaignId, new URLSearchParams({ tab: 'proposals' }))}>이 자료로 AI 제안 받기</a>}
     </div>
     {processing && <p role="status">자료를 읽고 있습니다. 먼저 처리한 파일의 요약부터 표시합니다.</p>}
     {overview?.documents.length ? <>
+      {quickTool && <p className="subtle">자료마다 중요한 문장을 골라 정리했습니다. 출처를 누르면 원문을 확인할 수 있습니다.</p>}
       <Keywords words={overview.keywords} />
       <div className="campaign-summary-grid">{overview.documents.map(document => <article key={document.version_id}>
         <h3>{document.title}</h3>
         <ul>{document.highlights.map(item => <li key={item.revision_id}>
-          <p>{item.text}</p><a href={evidenceLink(item)}>{sourceLabel(item.locator)}{item.needs_review && ' · 원문 확인 필요'}</a>
+          <p>{item.text}</p><a href={evidenceLink(item, quickTool)}>{sourceLabel(item.locator)}{item.needs_review && ' · 원문 확인 필요'}</a>
         </li>)}</ul>
         <Keywords words={document.keywords} />
       </article>)}</div>
@@ -48,7 +51,9 @@ export function CampaignSummary({ campaignId, overview, processing }: { campaign
   </section>;
 }
 
-export function CampaignProposals({ campaignId, request }: { campaignId: string; request: RequestApi }) {
+export function CampaignProposals({ campaignId, request, quickTool, documentRevision }: {
+  campaignId: string; request: RequestApi; quickTool?: string; documentRevision?: string;
+}) {
   const campaign = campaignApi(campaignId);
   const path = `${campaign}/workflow`;
   const [overview, setOverview] = useState<CampaignOverview>();
@@ -61,20 +66,28 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
   const [error, setError] = useState('');
   const previewArea = useRef<HTMLElement>(null);
   const focusPreview = useRef(false);
+  const overviewRequest = useRef(0);
 
   const refresh = useCallback(() => request<Proposal[]>(`${path}/proposals`).then(setItems), [path, request]);
-  const readOverview = useCallback(() => request<CampaignOverview>(`${path}/overview`).then(value => {
+  const readOverview = useCallback(async () => {
+    const currentRequest = ++overviewRequest.current;
+    const value = await request<CampaignOverview>(`${path}/overview`);
+    if (currentRequest !== overviewRequest.current) return;
     setOverview(value);
     setProvider(current => current || (value.external.available ? 'openai' : value.is_demo ? 'demo' : ''));
-  }), [path, request]);
+  }, [path, request]);
   useEffect(() => {
     const read = () => void Promise.all([readOverview(), refresh()]).catch(error => setError(errorMessage(error)));
     read();
     window.addEventListener('focus', read);
     return () => window.removeEventListener('focus', read);
   }, [readOverview, refresh]);
+  useEffect(() => {
+    if (documentRevision) void readOverview().catch(error => setError(errorMessage(error)));
+  }, [documentRevision, readOverview]);
 
-  const writing = items.some(item => item.run?.status === 'queued' || item.run?.status === 'running');
+  const visibleItems = quickTool ? items.filter(item => item.channel === quickTool) : items;
+  const writing = visibleItems.some(item => item.run?.status === 'queued' || item.run?.status === 'running');
   useEffect(() => {
     if (!writing) return;
     let active = true;
@@ -90,7 +103,7 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
     return () => { active = false; window.clearTimeout(timer); };
   }, [writing, path, request]);
 
-  const previews = items.flatMap(item => item.run?.status === 'preview' ? [item] : []);
+  const previews = visibleItems.filter(item => item.run?.status === 'preview');
   useEffect(() => {
     if (focusPreview.current && previews.length) {
       focusPreview.current = false;
@@ -99,7 +112,8 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
   }, [previews.length, items]);
 
   const highlights = overview?.documents.flatMap(document => document.highlights) ?? [];
-  const selected = chosen ?? new Set(items.filter(item => !item.run || ['failed', 'cancelled'].includes(item.run.status)).map(item => item.channel));
+  const selected = quickTool ? new Set([quickTool])
+    : chosen ?? new Set(items.filter(item => !item.run || ['failed', 'cancelled'].includes(item.run.status)).map(item => item.channel));
   const usePressSources = provider === 'openai' && selected.has('press_request') && !!overview?.press_sources.length;
   const sources = usePressSources
     ? [...overview.press_sources, ...highlights.filter(item => !overview.press_sources.some(source => source.revision_id === item.revision_id))]
@@ -109,6 +123,7 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
   const sourceIds = (sourceChoice ?? suggested ?? []).filter(id => sources.some(item => item.revision_id === id)).slice(0, sourceLimit);
   const needsPermission = sources.some(item => sourceIds.includes(item.revision_id)
     && (!item.approved || (provider === 'openai' && !item.external_allowed)));
+  const quickLocal = Boolean(quickTool && provider === 'local');
 
   async function act(operation: () => Promise<void>) {
     setBusy(true);
@@ -122,8 +137,15 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
     event.preventDefault();
     void act(async () => {
       const result = await request<Proposal[]>(`${path}/proposals/preview`, jsonRequest('POST', {
-        channels: [...selected], provider, source_ids: sourceIds, authorize_sources: needsPermission && granted,
+        channels: [...selected], provider, source_ids: sourceIds, authorize_sources: needsPermission && (granted || quickLocal),
       }));
+      if (quickLocal) {
+        setItems(result);
+        const run = result.find(item => item.channel === quickTool)?.run;
+        if (run) await start([{ id: run.id, confirmation: null }]);
+        if (needsPermission) await readOverview();
+        return;
+      }
       focusPreview.current = true;
       setItems(result);
       setChosen(undefined);
@@ -132,18 +154,20 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
     });
   }
 
+  async function start(requests: { id: string; confirmation: string | null }[]) {
+    setItems(await request<Proposal[]>(`${path}/proposals/start`, jsonRequest('POST', { requests })));
+  }
+
   async function send() {
-    await act(async () => {
-      const requests = previews.map(item => ({ id: item.run!.id, confirmation: item.run!.external_payload_digest }));
-      setItems(await request<Proposal[]>(`${path}/proposals/start`, jsonRequest('POST', { requests })));
-    });
+    await act(() => start(previews.map(item => ({ id: item.run!.id, confirmation: item.run!.external_payload_digest }))));
   }
 
   async function feedback(item: Proposal, run: GenerationRun, text: string) {
     await act(async () => {
       const result = await request<GenerationRun>(`${path}/proposals/${item.channel}/feedback`, jsonRequest('POST', { request_id: run.id, text }));
-      focusPreview.current = true;
       setItems(list => list.map(current => current.channel === item.channel ? { ...current, previous: run, run: result } : current));
+      if (quickTool && run.provider === 'local') await start([{ id: result.id, confirmation: null }]);
+      else focusPreview.current = true;
     });
   }
 
@@ -151,11 +175,15 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
   const facts = campaignLink(campaignId, new URLSearchParams({ tab: 'facts' }));
   return <>
     <section className="form-stack" aria-labelledby="proposal-title">
-      <div className="section-heading"><h2 id="proposal-title">교재 자료로 AI 제안 만들기</h2><a href={original}>자료 요약으로 돌아가기</a></div>
-      {overview && !highlights.length && <p>먼저 <a href={original}>교재 자료를 올리고</a> 텍스트 처리가 끝날 때까지 기다려 주세요.</p>}
+      <div className="section-heading">
+        <h2 id="proposal-title">{quickTool ? visibleItems[0]?.label ?? 'AI 제안' : '교재 자료로 AI 제안 만들기'}</h2>
+        {!quickTool && <a href={original}>자료 요약으로 돌아가기</a>}
+      </div>
+      {overview && !highlights.length && (quickTool ? <p>올린 자료에서 아직 사용할 문장을 찾지 못했습니다. 위에서 파일의 처리 상태를 확인해 주세요.</p>
+        : <p>먼저 <a href={original}>교재 자료를 올리고</a> 텍스트 처리가 끝날 때까지 기다려 주세요.</p>)}
       {!!overview && !!highlights.length && <form className="form-stack" onSubmit={createPreview}>
-        <Keywords words={overview.keywords} />
-        <fieldset className="guided-channels"><legend>만들 문구</legend>
+        {!quickTool && <Keywords words={overview.keywords} />}
+        {!quickTool && <fieldset className="guided-channels"><legend>만들 문구</legend>
           {items.map(item => <label className="check" key={item.channel}>
             <input type="checkbox" checked={selected.has(item.channel)} disabled={busy || ['queued', 'running'].includes(item.run?.status ?? '')}
               onChange={event => {
@@ -165,8 +193,9 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
                 if (item.channel === 'press_request' && provider === 'openai') setGranted(false);
               }} />{item.label}
           </label>)}
-        </fieldset>
+        </fieldset>}
         <details><summary>제안에 쓸 원문 {sourceIds.length}개 / 최대 {sourceLimit}개</summary>
+          {quickTool && !sourceIds.length && <p>자동으로 선택된 문장이 없습니다. 아래 내용을 원문과 대조한 뒤 사용할 문장을 선택해 주세요.</p>}
           {usePressSources && <p>보도자료 요청서에 쓸 책소개와 교재 구성 발췌를 먼저 표시합니다.</p>}
           {usePressSources && sourceChoice && <button type="button" disabled={busy} onClick={() => {
             setSourceChoice(undefined); setGranted(false);
@@ -178,7 +207,7 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
                 setSourceChoice(event.target.checked ? [...sourceIds, item.revision_id] : sourceIds.filter(id => id !== item.revision_id));
                 setGranted(false);
               }} />
-            <span><a href={evidenceLink(item)} target="_blank" rel="noreferrer">{item.filename} · {sourceLabel(item.locator)}</a>
+            <span><a href={evidenceLink(item, quickTool)} target="_blank" rel="noreferrer">{item.filename} · {sourceLabel(item.locator)}</a>
               {item.needs_review && ' · 원문 확인 필요'}<br />{item.text}</span>
           </label>)}</div>
         </details>
@@ -191,18 +220,20 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
           <option value="local">PC 로컬 모델</option>
         </select></label>
         {!overview.external.available && <a href="/settings#gpt-title">GPT 연결 및 사용 설정</a>}
-        {needsPermission && provider && <label className="check"><input type="checkbox" checked={granted} disabled={busy}
+        {needsPermission && provider && !quickLocal && <label className="check"><input type="checkbox" checked={granted} disabled={busy}
           onChange={event => setGranted(event.target.checked)} />
           {provider === 'openai' ? '선택한 자료를 근거로 사용하고 표시된 발췌의 GPT 전송을 허용합니다.' : '선택한 자료를 제안의 근거로 사용합니다.'}
         </label>}
-        <div className="actions"><button className="primary" disabled={busy || !provider || !sourceIds.length || !selected.size
-          || (provider === 'openai' && !overview.external.available) || (needsPermission && !granted)}>제안 입력 미리보기</button>
-          <a href={facts}>교재명·수치 등 사실 확인</a></div>
+        <div className="actions"><button className="primary" disabled={busy || (Boolean(quickTool) && (writing || previews.length > 0))
+          || !provider || !sourceIds.length || !selected.size
+          || (provider === 'openai' && !overview.external.available) || (needsPermission && !granted && !quickLocal)}>
+          {quickLocal ? 'PC에서 제안 만들기' : '제안 입력 미리보기'}</button>
+          {!quickTool && <a href={facts}>교재명·수치 등 사실 확인</a>}</div>
       </form>}
       <AlertModal message={error} />
     </section>
     {!!previews.length && <section className="spaced-section form-stack external-preview" ref={previewArea} tabIndex={-1} aria-labelledby="bundle-preview-title">
-      <h2 id="bundle-preview-title">제안에 사용할 입력 · {previews.length}종</h2>
+      <h2 id="bundle-preview-title">{quickTool ? '제안에 사용할 입력' : `제안에 사용할 입력 · ${previews.length}종`}</h2>
       {previews.map(({ label, run }, index) => <details key={run!.id} open={index === 0 || undefined}>
         <summary>{label} · {run!.model}</summary>
         {run!.external_messages ? run!.external_messages.map(message => <p key={message.role} className="preserve">{message.content}</p>) : <>
@@ -218,8 +249,18 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
       </button></div>
     </section>}
     {writing && <p className="spaced" role="status">AI가 선택한 문구를 작성 중입니다. 완료되는 제안부터 표시합니다.</p>}
-    <div className="campaign-proposal-grid">{items.map(item => <ProposalCard key={item.channel} item={item} busy={busy}
+    <div className={quickTool ? 'quick-proposal' : 'campaign-proposal-grid'}>{visibleItems.filter(item => !quickTool || item.run).map(item => <ProposalCard
+      key={item.channel} item={item} busy={busy} quick={Boolean(quickTool)}
       campaignId={campaignId} sendFeedback={(run, text) => feedback(item, run, text)}
+      download={run => act(async () => {
+        const blob = await request<Blob>(`${path}/proposals/${run.id}/docx`);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${item.label} 초안.docx`;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      })}
       apply={run => act(async () => {
         await request(`${campaign}/generation/${run.id}/apply`, jsonRequest('POST', { expected_revision_id: item.revision_id }));
         await refresh();
@@ -229,13 +270,15 @@ export function CampaignProposals({ campaignId, request }: { campaignId: string;
   </>;
 }
 
-function ProposalCard({ item, campaignId, busy, sendFeedback, apply, cancel }: {
+function ProposalCard({ item, campaignId, busy, quick, sendFeedback, apply, cancel, download }: {
   item: Proposal; campaignId: string; busy: boolean; sendFeedback: (run: GenerationRun, text: string) => Promise<void>;
-  apply: (run: GenerationRun) => Promise<void>; cancel: (run: GenerationRun) => Promise<void>;
+  quick: boolean; apply: (run: GenerationRun) => Promise<void>; cancel: (run: GenerationRun) => Promise<void>;
+  download: (run: GenerationRun) => Promise<void>;
 }) {
   const [notes, setNotes] = useState('');
+  const [copyStatus, setCopyStatus] = useState('');
   const result = item.run?.status === 'succeeded' ? item.run : item.previous;
-  useEffect(() => setNotes(''), [result?.id]);
+  useEffect(() => { setNotes(''); setCopyStatus(''); }, [result?.id]);
   const run = item.run;
   const working = !!run && ['preview', 'running', 'queued'].includes(run.status);
   const editLink = run?.draft_id && campaignLink(campaignId, new URLSearchParams({ tab: 'content', draft: run.draft_id }));
@@ -256,15 +299,24 @@ function ProposalCard({ item, campaignId, busy, sendFeedback, apply, cancel }: {
       </div>)}
       <details><summary>인용 근거와 확인 사항</summary>
         <ul>{result.context.sources.filter(source => result.result!.citations.includes(source.revision_id)).map(source =>
-          <li key={source.revision_id}><a href={evidenceLink(source)}>{source.filename} · {sourceLabel(source.locator)}</a></li>)}</ul>
+          <li key={source.revision_id}><a href={evidenceLink(source, quick ? item.channel : undefined)}>{source.filename} · {sourceLabel(source.locator)}</a></li>)}</ul>
         {result.result.questions.map(question => <p key={question}>{question}</p>)}
       </details>
-      <div className="actions">
+      {quick ? <div className="actions">
+        <button type="button" onClick={() => {
+          const text = Object.values(result.result!.fields!).filter(value => value.trim()).join('\n\n');
+          void navigator.clipboard.writeText(text).then(() => setCopyStatus('복사했습니다.'))
+            .catch(() => setCopyStatus('복사하지 못했습니다. 화면의 문구를 선택해 복사해 주세요.'));
+        }}>결과 복사</button>
+        {['press_request', 'press'].includes(item.channel) && <button type="button" disabled={busy}
+          onClick={() => void download(result)}>Word 초안 다운로드</button>}
+        <span role="status">{copyStatus}</span>
+      </div> : <div className="actions">
         {result.applied_revision_id ? <span role="status">편집본에 적용했습니다.</span> : result.base_revision_id === item.revision_id
           ? <button type="button" disabled={busy || working} onClick={() => void apply(result)}>제안을 편집본에 적용</button>
           : <span>편집본이 바뀌었습니다. 다시 제안받아 적용하세요.</span>}
         {editLink && <a href={editLink}>편집·검토·내보내기</a>}
-      </div>
+      </div>}
       {result.provider !== 'demo' && <form className="form-stack" onSubmit={event => {
         event.preventDefault();
         void sendFeedback(result, notes);

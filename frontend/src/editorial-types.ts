@@ -1,4 +1,4 @@
-import { campaignLink } from './api';
+import { campaignLink, quickLink } from './api';
 import type { ExternalStatus } from './external-settings';
 import type { AdContext } from './ads-types';
 import type { Locator } from './source-viewer';
@@ -14,10 +14,15 @@ export type Fact = {
   review: { reviewer: string; reason: string; created_at: string; value: string; unit: string } | null;
 };
 
-export function evidenceLink(source: Evidence) {
-  return campaignLink(source.campaign_id, new URLSearchParams({
+export function evidenceLink(source: Evidence, quickTool?: string) {
+  const query = new URLSearchParams({
     version: source.version_id, unit: source.unit_key, block: source.block_id, rev: String(source.revision_id),
-  }));
+  });
+  if (quickTool) {
+    query.set('tool', quickTool);
+    return quickLink(source.campaign_id, query);
+  }
+  return campaignLink(source.campaign_id, query);
 }
 
 export type Rules = { limits: Record<string, number>; blocked: string[] };

@@ -93,7 +93,10 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             if request.headers.getlist("origin") != [settings.origin]:
                 return JSONResponse({"detail": "Invalid Origin"}, status_code=403)
-        if request.method == "POST" and request.url.path.startswith("/api/campaigns/") and request.url.path.endswith("/documents"):
+        if request.method == "POST" and (
+            request.url.path == "/api/quick"
+            or (request.url.path.startswith("/api/campaigns/") and request.url.path.endswith("/documents"))
+        ):
             length = request.headers.get("content-length", "")
             if not length.isascii() or not length.isdecimal() or len(length) > 10 or int(length) > MAX_REQUEST_BYTES:
                 return JSONResponse({"detail": "한 번에 최대 260MiB까지 등록할 수 있습니다."}, status_code=413)
@@ -184,6 +187,8 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
     @app.get("/", include_in_schema=False)
     @app.get("/settings", include_in_schema=False)
     @app.get("/gpt", include_in_schema=False)
+    @app.get("/quick", include_in_schema=False)
+    @app.get("/quick/{work_id}", include_in_schema=False)
     @app.get("/campaigns", include_in_schema=False)
     @app.get("/campaigns/{campaign_id}", include_in_schema=False)
     def browser_screen():

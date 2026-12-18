@@ -3,6 +3,7 @@ import { AlertModal } from './modal';
 import { campaignLink, errorMessage, type Campaign, type RequestApi } from './api';
 import { draftStates } from './editorial-types';
 import { HomeCalendar, localDate, type WorkDate } from './home-calendar';
+import { QuickStartLinks } from './quick-workspace';
 
 type Suggestion = {
   title: string; campaign: string; campaign_id: string; tab: string; note: string;
@@ -74,9 +75,14 @@ export function WorkspaceHome({ request }: { request: RequestApi }) {
       </div>}
     </div>
     <AlertModal message={error} />
+    <section className="home-start spaced-section" aria-labelledby="home-quick-title">
+      <h2 id="home-quick-title">빠른 작업</h2>
+      <p>참고자료를 올려 요약하고 홍보 문구를 만들어 보세요. 교재명이나 캠페인 정보를 입력할 필요가 없습니다.</p>
+      <QuickStartLinks />
+    </section>
     {!workspace && !error && <p role="status">작업을 불러오는 중입니다.</p>}
-    {workspace && workspace.campaigns.length === 0 && <section className="home-start" aria-labelledby="home-start-title">
-      <h2 id="home-start-title">교재 마케팅 작업 시작하기</h2>
+    {workspace && workspace.campaigns.length === 0 && <section className="spaced-section" aria-labelledby="home-start-title">
+      <h2 id="home-start-title">캠페인 관리</h2>
       <p>캠페인을 만들면 교재 자료, 홍보 문구, 광고 성과를 한곳에서 관리할 수 있습니다.</p>
       <div className="actions">
         <a className="button primary" href="/campaigns/new">새 캠페인</a>

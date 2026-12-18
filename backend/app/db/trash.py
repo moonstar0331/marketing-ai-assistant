@@ -16,16 +16,16 @@ class Trash:
         with connection(self.database) as db:
             rows = db.execute("""
                 SELECT 'campaign' AS kind, id, title, id AS campaign_id, title AS campaign_title,
-                       NULL AS channel, deleted_at FROM campaigns WHERE deleted_at IS NOT NULL
+                       NULL AS channel, deleted_at, quick FROM campaigns WHERE deleted_at IS NOT NULL
                 UNION ALL
-                SELECT 'document', d.id, d.title, c.id, c.title, NULL, d.deleted_at
+                SELECT 'document', d.id, d.title, c.id, c.title, NULL, d.deleted_at, c.quick
                   FROM documents d JOIN campaigns c ON c.id = d.campaign_id
                  WHERE d.deleted_at IS NOT NULL AND c.deleted_at IS NULL
                 UNION ALL
                 SELECT 'draft', d.id, coalesce(nullif(trim(json_extract(r.fields, '$.title')), ''),
                                                nullif(trim(json_extract(r.fields, '$.copy')), ''),
                                                nullif(trim(json_extract(r.fields, '$.body')), ''), ''),
-                       c.id, c.title, d.channel, d.deleted_at
+                       c.id, c.title, d.channel, d.deleted_at, c.quick
                   FROM drafts d JOIN campaigns c ON c.id = d.campaign_id
                   JOIN draft_revisions r ON r.id = d.current_revision_id
                  WHERE d.deleted_at IS NOT NULL AND c.deleted_at IS NULL

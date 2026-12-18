@@ -1,0 +1,1 @@
+ALTER TABLE campaigns ADD COLUMN quick INTEGER NOT NULL DEFAULT 0 CHECK (quick IN (0, 1));

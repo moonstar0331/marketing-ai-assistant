@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field, StringConstraints
 
 from app.services.campaign_workflow import CampaignWorkflow
@@ -53,5 +53,13 @@ def campaign_workflow_router(workflow: CampaignWorkflow, access):
     @router.post("/proposals/{channel}/feedback", status_code=201)
     def feedback(campaign_id: str, channel: Channel, data: Feedback):
         return workflow.feedback(campaign_id, channel, data.request_id, data.text)
+
+    @router.get("/proposals/{request_id}/docx")
+    def download(campaign_id: str, request_id: str):
+        return Response(
+            workflow.download_proposal(campaign_id, request_id),
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": 'attachment; filename="press-draft.docx"'},
+        )
 
     return router

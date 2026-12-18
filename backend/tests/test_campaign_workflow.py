@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 import httpx
+from docx import Document
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
@@ -65,6 +66,61 @@ class CampaignWorkflowTests(unittest.TestCase):
     def check_cards(self):
         return self.wait(lambda cards: all(item["run"] and item["run"]["status"] not in ("preview", "running", "queued") for item in cards),
                          self.workflow + "/proposals")
+
+    def test_quick_upload_to_summary_and_download_without_campaign_registration(self):
+        invalid = self.client.post("/api/quick", files={"files": ("자료.exe", b"invalid")}, headers=self.headers)
+        self.assertIsNone(invalid.json()["work"])
+        self.assertEqual(self.client.get("/api/quick").json(), [])
+        self.assertEqual(self.client.get("/api/quick/" + self.campaign.rsplit("/", 1)[-1]).status_code, 404)
+        uploaded = self.client.post("/api/quick", headers=self.headers, files=[
+            ("files", ("지원하지 않는 자료.exe", b"invalid")),
+            ("files", ("책 소개.txt", "교재명: 실전 수학\n특장점: 실전 모의고사와 상세 해설을 제공합니다.".encode())),
+            ("files", ("책 구성.txt", "교재 구성: 단원별 오답 분석과 워크북으로 학습을 복습합니다.".encode())),
+        ])
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        work = uploaded.json()["work"]
+        path = f"/api/campaigns/{work['id']}"
+        workflow = path + "/workflow"
+        self.assertEqual(work["title"], "책 소개.txt")
+        self.assertTrue(uploaded.json()["outcomes"][0]["error"])
+        self.assertEqual([item["id"] for item in self.client.get("/api/quick").json()], [work["id"]])
+        for campaigns in (self.client.get("/api/campaigns").json(), self.client.get("/api/workspace").json()["campaigns"]):
+            self.assertNotIn(work["id"], {item["id"] for item in campaigns})
+        overview = self.wait(lambda data: len(data["documents"]) == 2, workflow + "/overview")
+        self.assertIn("워크북", overview["keywords"])
+        refs = overview["suggested_source_ids"]
+        self.write("PUT", "/api/gpt/settings", {"enabled": True, "approved": True})
+        make = {"channels": ["press_request", "banner15", "banner21"], "provider": "openai", "source_ids": refs}
+        self.write("POST", workflow + "/proposals/preview", make, 409)
+        cards = self.write("POST", workflow + "/proposals/preview", {**make, "authorize_sources": True}, 201)
+        runs = {card["channel"]: card["run"] for card in cards if card["run"]}
+        docx_path = f"{workflow}/proposals/{runs['press_request']['id']}/docx"
+        self.assertEqual(self.client.get(docx_path).status_code, 409)
+        self.assertEqual(self.sent, [])
+        self.write("POST", workflow + "/proposals/start", {"requests": [
+            {"id": run["id"], "confirmation": run["external_payload_digest"]} for run in runs.values()
+        ]})
+        finished = self.wait(lambda cards: all(not card["run"] or card["run"]["status"] in ("failed", "succeeded") for card in cards),
+                             workflow + "/proposals")
+        for card in (item for item in finished if item["run"]):
+            self.assertEqual(card["run"]["status"], "succeeded", card["run"]["error"])
+        download = self.client.get(docx_path)
+        self.assertEqual(download.status_code, 200)
+        self.assertIn("실전 수학 출간 소식", [item.text for item in Document(io.BytesIO(download.content)).paragraphs])
+        self.assertEqual(self.client.get(f"{self.workflow}/proposals/{runs['press_request']['id']}/docx").status_code, 404)
+
+        other = self.client.post("/api/quick", headers=self.headers,
+                                 files={"files": ("다른 교재.txt", "교재명: 개념 수학".encode())}).json()["work"]
+        other_path = f"/api/campaigns/{other['id']}"
+        self.wait(lambda data: bool(data["documents"]), other_path + "/workflow/overview")
+        self.write("POST", other_path + "/workflow/proposals/preview", {**make, "authorize_sources": True}, 409)
+        search = self.client.get(other_path + "/search", params={"q": "실전 수학", "include_editions": True, "semantic": False}).json()
+        self.assertEqual(search["hits"], [])
+        self.assertEqual(self.client.delete(path, headers=self.headers).status_code, 204)
+        self.assertEqual(self.client.get(f"/api/quick/{work['id']}").status_code, 404)
+        restore = self.client.post(f"/api/trash/campaign/{work['id']}/restore", headers=self.headers)
+        self.assertEqual(restore.status_code, 204)
+        self.assertEqual(self.client.get(docx_path).status_code, 200)
 
     def test_upload_review_batch_preview_and_feedback(self):
         for title, text in [("소개 리플렛", "교재명: 실전 수학\n특장점: 실전 모의고사와 상세 해설을 제공합니다."),

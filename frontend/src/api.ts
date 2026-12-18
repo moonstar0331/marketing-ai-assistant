@@ -9,6 +9,11 @@ export function campaignLink(id: string, parameters = new URLSearchParams()) {
   return `/campaigns/${encodeURIComponent(id)}${query ? `?${query}` : ''}`;
 }
 
+export function quickLink(id?: string, parameters = new URLSearchParams()) {
+  const query = parameters.toString();
+  return `/quick${id ? `/${encodeURIComponent(id)}` : ''}${query ? `?${query}` : ''}`;
+}
+
 export function jsonRequest(method: string, data: unknown): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) };
 }
@@ -43,7 +48,7 @@ export function localApi(csrfToken: string): RequestApi {
 
 export type Campaign = {
   id: string; title: string; book_title: string; edition: string; release_date: string | null;
-  deadline: string | null; notes: string; last_opened: string | null;
+  deadline: string | null; notes: string; last_opened: string | null; created_at: string;
   is_demo: 0 | 1;
 };
 

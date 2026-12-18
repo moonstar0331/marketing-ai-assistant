@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { errorMessage, type RequestApi } from './api';
 import { AlertModal, useConfirmDialog } from './modal';
 
-type TrashItem = { kind: 'campaign' | 'document' | 'draft'; id: string; title: string; campaign_title: string; deleted_at: string };
+type TrashItem = { kind: 'campaign' | 'document' | 'draft'; id: string; title: string; campaign_title: string; deleted_at: string; quick: 0 | 1 };
 const kinds = { campaign: '캠페인', document: '자료', draft: '문구' };
+const kindLabel = (item: TrashItem) => item.kind === 'campaign' && item.quick ? '빠른 작업' : kinds[item.kind];
 
 export function TrashIcon() {
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
@@ -58,7 +59,7 @@ export function TrashPanel({ request }: { request: RequestApi }) {
     try {
       await request(`/api/trash/${item.kind}/${encodeURIComponent(item.id)}/restore`, { method: 'POST' });
       setItems(await request<TrashItem[]>('/api/trash'));
-      setMessage(`${kinds[item.kind]} 복원을 완료했습니다.`);
+      setMessage(`${kindLabel(item)} 복원을 완료했습니다.`);
     } catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(''); }
   }
@@ -73,7 +74,7 @@ export function TrashPanel({ request }: { request: RequestApi }) {
       {items.map(item => <li key={`${item.kind}-${item.id}`} className="work-list-row removable-row list-row">
         <div className="removed-item">
           <strong>{item.title.slice(0, 120) || '제목 없는 문구'}</strong>
-          <small>{kinds[item.kind]}{item.kind !== 'campaign' && ` · ${item.campaign_title}`} · {new Date(item.deleted_at).toLocaleDateString()}</small>
+          <small>{kindLabel(item)}{item.kind !== 'campaign' && ` · ${item.campaign_title}`} · {new Date(item.deleted_at).toLocaleDateString()}</small>
         </div>
         <button type="button" disabled={Boolean(busy)} aria-label={`복원 · ${item.title || '제목 없는 문구'}`}
           onClick={() => void restore(item)}>복원</button>

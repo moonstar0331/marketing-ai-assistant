@@ -47,7 +47,8 @@ class Correction(BaseModel):
 
 
 def build_router(catalog: Catalog, documents: Documents, search: Search, require_access) -> APIRouter:
-    router = APIRouter(prefix="/api/campaigns", dependencies=[Depends(require_access)])
+    api = APIRouter(prefix="/api", dependencies=[Depends(require_access)])
+    router = APIRouter(prefix="/campaigns")
 
     @router.get("")
     def campaigns():
@@ -78,17 +79,18 @@ def build_router(catalog: Catalog, documents: Documents, search: Search, require
         catalog.campaign(campaign_id)
         return documents.list(campaign_id)
 
-    def register(campaign_id, source, filename, document_id):
+    def store(source, filename):
         if not filename:
             raise ValueError("파일 이름이 필요합니다.")
         file_format, units = inspect(source, filename)
         sha, size = documents.workspace.store_original(source, max_bytes=MAX_PDF_BYTES if file_format == "pdf" else MAX_FILE_BYTES)
-        version, created = documents.register(campaign_id, filename, file_format, sha, size, units, document_id)
+        return file_format, sha, size, units
+
+    def register(campaign_id, filename, stored, document_id):
+        version, created = documents.register(campaign_id, filename, *stored, document_id)
         return {"filename": filename, "version": version, "duplicate": not created}
 
-    @router.post("/{campaign_id}/documents")
-    async def import_files(campaign_id: str, request: Request, document_id: str | None = Query(None, max_length=60)):
-        catalog.campaign(campaign_id)
+    async def receive_files(request: Request, campaign_id: str | None = None, document_id: str | None = None):
         if not request.headers.get("content-type", "").lower().startswith("multipart/form-data;"):
             raise HTTPException(status_code=415, detail="자료는 파일 업로드로 등록해 주세요.")
         async with request.form(max_files=12, max_fields=0) as form:
@@ -97,15 +99,42 @@ def build_router(catalog: Catalog, documents: Documents, search: Search, require
                 raise HTTPException(status_code=400, detail="등록할 파일을 선택해 주세요.")
             if document_id and len(files) != 1:
                 raise HTTPException(status_code=400, detail="새 버전은 파일을 하나씩 등록해 주세요.")
+            work = None
             outcomes = []
             for upload in files:
                 filename = filename_of(upload.filename or "")
                 try:
-                    outcomes.append(await run_in_threadpool(register, campaign_id, upload.file, filename, document_id))
+                    stored = await run_in_threadpool(store, upload.file, filename)
+                    if campaign_id is None:
+                        work = await run_in_threadpool(catalog.create_quick, filename[:160])
+                        campaign_id = work["id"]
+                    outcomes.append(await run_in_threadpool(register, campaign_id, filename, stored, document_id))
                 except (ValueError, OSError) as error:
                     explanation = str(error) if isinstance(error, ValueError) else "파일을 저장할 수 없습니다. 저장 공간을 확인해 주세요."
                     outcomes.append({"filename": filename, "error": explanation})
-            return outcomes
+            return work, outcomes
+
+    @router.post("/{campaign_id}/documents")
+    async def import_files(campaign_id: str, request: Request, document_id: str | None = Query(None, max_length=60)):
+        catalog.campaign(campaign_id)
+        _, outcomes = await receive_files(request, campaign_id, document_id)
+        return outcomes
+
+    @api.get("/quick")
+    def quick_works():
+        return catalog.campaigns(quick=True)
+
+    @api.post("/quick")
+    async def start_quick(request: Request):
+        work, outcomes = await receive_files(request)
+        return {"work": work, "outcomes": outcomes}
+
+    @api.get("/quick/{work_id}")
+    def quick_work(work_id: str):
+        work = catalog.campaign(work_id)
+        if not work["quick"]:
+            raise KeyError(work_id)
+        return work
 
     @router.post("/{campaign_id}/documents/text", status_code=201)
     def import_text(campaign_id: str, data: TextUpload):
@@ -119,7 +148,7 @@ def build_router(catalog: Catalog, documents: Documents, search: Search, require
         if len(content) > MAX_TEXT_BYTES:
             raise HTTPException(status_code=413, detail="텍스트는 2MB까지 등록할 수 있습니다.")
         try:
-            return register(campaign_id, io.BytesIO(content), filename, data.document_id)
+            return register(campaign_id, filename, store(io.BytesIO(content), filename), data.document_id)
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -192,4 +221,5 @@ def build_router(catalog: Catalog, documents: Documents, search: Search, require
             raise HTTPException(status_code=422, detail="검색어를 입력해 주세요.")
         return await search.find(campaign_id, q, include_editions, version_id, semantic)
 
-    return router
+    api.include_router(router)
+    return api

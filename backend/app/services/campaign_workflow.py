@@ -50,7 +50,7 @@ class CampaignWorkflow:
 
     @staticmethod
     def _campaign(db, campaign_id):
-        campaign = db.execute("SELECT is_demo FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone()
+        campaign = db.execute("SELECT is_demo, quick FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone()
         if campaign is None:
             raise KeyError(campaign_id)
         return campaign
@@ -166,6 +166,17 @@ class CampaignWorkflow:
             return self.generation.preview(campaign_id, "draft", run["provider"], draft["id"], feedback,
                                            self._fact_ids(db, campaign_id, source_ids), source_ids, None,
                                            revised_from=request_id, workflow=True, db=db)
+
+    def download_proposal(self, campaign_id, request_id):
+        with connection(self.database) as db:
+            if not self._campaign(db, campaign_id)["quick"]:
+                raise KeyError(campaign_id)
+            run = self.generation.row(db, campaign_id, request_id)
+            channel = run["context"]["channel"]
+            if (run["status"] != "succeeded" or not run["context"].get("workflow")
+                    or channel not in {PRESS_REQUEST, "press"}):
+                raise Conflict("작성이 완료된 보도자료 요청서 또는 보도자료 초안을 골라 주세요.")
+            return self.drafts.proposal_docx(channel, run["result"]["fields"])
 
     def start(self, campaign_id, requests):
         with transaction(self.database) as db:
