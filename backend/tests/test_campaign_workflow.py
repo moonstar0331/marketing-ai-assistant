@@ -43,10 +43,15 @@ class CampaignWorkflowTests(unittest.TestCase):
                   "copy": "실전 수학 한 권으로", "closing": ""}
         if "해설을 앞세워" in direction:
             fields["copy"] = "상세 해설로 실전 대비"
-        output = {"fields": {key: fields[key] for key in schema["fields"]["required"]},
-                  "citations": [schema["citations"]["items"]["enum"][0]], "questions": []}
-        if self.banner_output is not None and "copy" in output["fields"]:
-            output = self.banner_output
+        if "variants" in schema:
+            refs = schema["variants"]["items"]["properties"]["citations"]["items"]["enum"]
+            output = self.banner_output or {"variants": [
+                {"copy": copy, "citations": [refs[index % len(refs)]]}
+                for index, copy in enumerate((fields["copy"], "해설로 오답 정리", "모의고사로 실전 점검"))
+            ], "questions": []}
+        else:
+            output = {"fields": {key: fields[key] for key in schema["fields"]["required"]},
+                      "citations": [schema["citations"]["items"]["enum"][0]], "questions": []}
         return httpx.Response(200, json={"status": "completed", "output": [{"type": "message", "role": "assistant",
                               "content": [{"type": "output_text", "text": json.dumps(output)}]}]})
 
@@ -104,6 +109,10 @@ class CampaignWorkflowTests(unittest.TestCase):
                              workflow + "/proposals")
         for card in (item for item in finished if item["run"]):
             self.assertEqual(card["run"]["status"], "succeeded", card["run"]["error"])
+            if card["channel"] in {"banner15", "banner21"}:
+                variants = card["run"]["result"]["variants"]
+                self.assertEqual(len({variant["copy"] for variant in variants}), 3)
+                self.assertTrue(all(len(variant["copy"]) <= int(card["channel"][6:]) for variant in variants))
         download = self.client.get(docx_path)
         self.assertEqual(download.status_code, 200)
         self.assertIn("실전 수학 출간 소식", [item.text for item in Document(io.BytesIO(download.content)).paragraphs])
@@ -150,13 +159,18 @@ class CampaignWorkflowTests(unittest.TestCase):
         banner = next(item["run"] for item in cards if item["channel"] == "banner15")
         draft_path = self.campaign + "/content/" + banner["draft_id"]
         self.assertEqual(self.client.get(draft_path).json()["revision"]["fields"]["copy"], "")
-        applied = self.write("POST", f"{self.campaign}/generation/{banner['id']}/apply",
-                             {"expected_revision_id": banner["base_revision_id"]})
+        selected = banner["result"]["variants"][1]
+        apply_path = f"{self.campaign}/generation/{banner['id']}/apply"
+        self.write("POST", apply_path, {"expected_revision_id": banner["base_revision_id"], "variant_index": 3}, 409)
+        applied = self.write("POST", apply_path, {"expected_revision_id": banner["base_revision_id"], "variant_index": 1})
+        self.assertEqual(applied["revision"]["fields"], {"copy": selected["copy"]})
+        self.assertEqual(applied["revision"]["citations"], selected["citations"])
+        self.assertEqual(self.client.get(f"{self.campaign}/generation/{banner['id']}").json()["result"]["applied_variant_index"], 1)
         feedback = self.write("POST", self.workflow + "/proposals/banner15/feedback",
-                              {"request_id": banner["id"], "text": "해설을 앞세워 간결하게 써 주세요."}, 201)
+                              {"request_id": banner["id"], "text": "해설을 앞세워 간결하게 써 주세요.", "variant_index": 1}, 201)
         latest = self.client.get(self.workflow + "/proposals").json()[2]
         self.assertEqual(latest["previous"]["id"], banner["id"])
-        self.assertIn(banner["result"]["fields"]["copy"], feedback["external_messages"][-1]["content"])
+        self.assertEqual(feedback["context"]["revision_feedback"]["fields"], {"copy": selected["copy"]})
         reference = body["source_ids"][0]
         self.write("PUT", f"{self.campaign}/gpt/source/{reference}", {"allowed": False})
         confirmation = {"id": feedback["id"], "confirmation": feedback["external_payload_digest"]}
@@ -190,7 +204,7 @@ class CampaignWorkflowTests(unittest.TestCase):
             ("본 수능실전 500제로 대비하는 새로운 시험 시즌", [title_source], "글자 수 제한"),
         ):
             with self.subTest(copy=copy, citations=citations):
-                self.banner_output = {"fields": {"copy": copy}, "citations": citations, "questions": []}
+                self.banner_output = {"variants": [{"copy": copy, "citations": citations}], "questions": []}
                 cards = self.write("POST", self.workflow + "/proposals/preview", request, 201)
                 preview = cards[3]["run"]
                 self.assertEqual(preview["context"]["facts"], [])
@@ -204,10 +218,24 @@ class CampaignWorkflowTests(unittest.TestCase):
                     self.assertIn(error, run["error"])
                 else:
                     self.assertEqual(run["status"], "succeeded", run["error"])
+                    self.assertIn("후보 1개", run["result"]["variant_notice"])
                     applied = self.write("POST", f"{self.campaign}/generation/{run['id']}/apply",
                                          {"expected_revision_id": run["base_revision_id"]})
                     self.assertEqual(applied["revision"]["fields"]["copy"], banner_copy)
                     self.assertEqual(applied["validation"]["errors"], [])
+
+        self.banner_output = {"variants": [
+            {"copy": banner_copy, "citations": [title_source]},
+            {"copy": banner_copy + "!", "citations": [title_source]},
+            {"copy": "500문항으로 실전 대비", "citations": [title_source]},
+        ], "questions": []}
+        preview = self.write("POST", self.workflow + "/proposals/preview", request, 201)[3]["run"]
+        self.write("POST", self.workflow + "/proposals/start", {"requests": [
+            {"id": preview["id"], "confirmation": preview["external_payload_digest"]}]})
+        run = self.wait(lambda items: items[3]["run"]["status"] in ("failed", "succeeded"), self.workflow + "/proposals")[3]["run"]
+        self.assertEqual(run["status"], "succeeded", run["error"])
+        self.assertEqual(run["result"]["variants"], [{"copy": banner_copy, "citations": [title_source]}])
+        self.assertIn("후보 1개", run["result"]["variant_notice"])
 
     def test_press_request_uses_review_paragraphs_checked_in_the_preview(self):
         workbook = Workbook()

@@ -8,7 +8,7 @@ from app.db.documents import Conflict
 from app.services.channels import CHANNELS, PRESS_REQUEST, validate_fields
 from app.services.drafts import _render_export
 from app.services.generation import Generation, _validate
-from app.services.press_requests import detailed_press_sources
+from app.services.press_requests import detailed_press_sources, garbled_text, recommended_press_sources
 
 
 class PressRequestSampleFormatTests(unittest.TestCase):
@@ -59,6 +59,20 @@ class PressRequestSampleFormatTests(unittest.TestCase):
         duplicate = {**sources[0], "revision_id": 5}
         exercise = {**sources[1], "revision_id": 6, "text": "옳은 것은 " + sources[1]["text"]}
         self.assertCountEqual(detailed_press_sources([*sources, duplicate, exercise]), [1, 2, 3, 4])
+
+    def test_column_interleaved_pdf_text_is_flagged_and_never_recommended(self):
+        mixed = ("예상 등급컷 분석 오답 해설\n있도록 구성하였습니다. 이 있게 이해할 수 있도록 하였습니다. 대한 추가 해설을 제공하였습니다.")
+        orphan = "OMR 카드 빠른 정답\n빠르고 간편하게 채점할 수 있\nOMR 카드를 제공하였습니다. 습니다."
+        clean = "문장은 한 단에서 끝나며 줄이 바뀌어도 이어 읽힌다.\n다음 줄은 같은 문단의 나머지 내용이다."
+        for text in (mixed, orphan):
+            self.assertTrue(garbled_text(text, "pdf"))
+            self.assertFalse(garbled_text(text, "xlsx"))
+        self.assertFalse(garbled_text(clean, "pdf"))
+        locator = {"kind": "pdf_cell", "header": "교재 구성"}
+        sources = [{"revision_id": index, "version_id": "book", "text": text, "method": "pdf", "needs_review": False,
+                    "locator": locator} for index, text in enumerate((mixed, orphan, clean + " 교재명 구성 수록"), 1)]
+        self.assertEqual(recommended_press_sources(sources), [3])
+        self.assertEqual(detailed_press_sources(sources), [3])
 
     def test_selected_pdf_cell_does_not_send_competitor_counts_from_locator(self):
         source = {"revision_id": 5, "text": "워크북을 활용해 일일 테스트와 누적 테스트로 복습할 수 있다.",

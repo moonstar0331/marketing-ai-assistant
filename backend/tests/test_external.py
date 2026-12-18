@@ -39,10 +39,15 @@ class ExternalGptTests(unittest.TestCase):
             body = json.loads(request.content)
             self.sent.append((request, body))
             schema = body["text"]["format"]["schema"]["properties"]
-            output = self.reply or {
-                "fields": {key: "교재 안내" for key in schema["fields"]["required"]},
-                "citations": [schema["citations"]["items"]["enum"][0]], "questions": [],
-            }
+            if self.reply is not None:
+                output = self.reply
+            elif "variants" in schema:
+                source = schema["variants"]["items"]["properties"]["citations"]["items"]["enum"][0]
+                output = {"variants": [{"copy": copy, "citations": [source]}
+                                       for copy in ("교재 안내", "한걸음 수학 만나기", "수학 공부 시작")], "questions": []}
+            else:
+                output = {"fields": {key: "교재 안내" for key in schema["fields"]["required"]},
+                          "citations": [schema["citations"]["items"]["enum"][0]], "questions": []}
             return httpx.Response(200, json={
                 "status": "completed", "usage": {"input_tokens": 11, "output_tokens": 7},
                 "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": json.dumps(output)}]}],
@@ -162,6 +167,7 @@ class ExternalGptTests(unittest.TestCase):
         self.write("POST", prefix + "/start", {"external_confirmation": preview["external_payload_digest"]})
         run = self.wait(path, preview["id"])
         self.assertEqual(run["status"], "succeeded", run["error"])
+        self.assertEqual(len(run["result"]["variants"]), 3)
         self.assertEqual(len(self.sent), 1)
         request, body = self.sent[0]
         self.assertEqual(request.headers["authorization"], f"Bearer {KEY}")

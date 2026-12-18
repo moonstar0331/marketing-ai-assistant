@@ -9,15 +9,15 @@ from app.services.channels import CHANNELS, PRESS_REQUEST
 from app.services.followups import compact
 from app.services.generation import PENDING
 from app.services.press_requests import (DETAILS, EXERCISE, PRESS_SOURCE_LIMIT, TOPICS, detailed_press_sources,
-                                         recommended_press_sources)
+                                         garbled_text, recommended_press_sources)
 from app.services.search import SOURCE_ROWS, evidence_hit
 
 WORKFLOW_CHANNELS = (PRESS_REQUEST, "press", "banner15", "banner21")
 DIRECTIONS = {
     PRESS_REQUEST: "유관부서의 참고자료로 언론보도 담당자에게 전달할 출간 요청서를 작성하세요.",
     "press": "출간 소식과 교재의 차별점을 전달하는 언론 배포용 보도자료 초안을 작성하세요. 발언이나 구매 정보를 지어내지 마세요.",
-    "banner15": "교재의 핵심 장점 하나를 공백 포함 15자 이내 배너 문구로 제안하세요.",
-    "banner21": "독자에게 전달할 핵심 장점 하나를 공백 포함 21자 이내 배너 문구로 제안하세요.",
+    "banner15": "교재의 핵심 장점이 드러나는 공백 포함 15자 이내 배너 문구를 제안하세요.",
+    "banner21": "독자에게 전달할 핵심 장점이 드러나는 공백 포함 21자 이내 배너 문구를 제안하세요.",
 }
 TOKEN = re.compile(r"[가-힣]{2,}|[A-Za-z][A-Za-z0-9-]{1,}")
 PARTICLE = re.compile(r"(?:입니다|합니다|됩니다|에서|으로|에게|까지|부터|처럼|만을|이란|과의|와의|에|의|은|는|이|가|를|을|과|와|도|로)$")
@@ -58,7 +58,8 @@ class CampaignWorkflow:
     @staticmethod
     def _sources(db, campaign_id):
         rows = db.execute(SOURCE_ROWS + " AND d.campaign_id = ? AND v.id = d.active_version_id ORDER BY r.id", (campaign_id,))
-        return ({**evidence_hit(row), "approved": bool(row["approved"]), "external_allowed": bool(row["external_allowed"])}
+        return ({**evidence_hit(row), "approved": bool(row["approved"]), "external_allowed": bool(row["external_allowed"]),
+                 "garbled": garbled_text(row["text"], row["method"])}
                 for row in rows if row["text"].strip())
 
     def overview(self, campaign_id):
@@ -74,7 +75,8 @@ class CampaignWorkflow:
                 recommended = recommended_press_sources(sources)
                 ranked = [by_id[key] for key in recommended]
                 if len(ranked) < 3:
-                    candidates = (item for item in sources if not item["needs_review"] and not EXERCISE.search(item["text"][:240])
+                    candidates = (item for item in sources if not item["needs_review"] and not item["garbled"]
+                                  and not EXERCISE.search(item["text"][:240])
                                   and item["revision_id"] not in recommended)
                     ranked.extend(islice(candidates, 12))
                 merged = {}
@@ -84,7 +86,7 @@ class CampaignWorkflow:
                 seen.append(highlights)
                 documents.append({"version_id": sources[0]["version_id"], "title": sources[0]["document_title"],
                                   "count": len(sources), "highlights": highlights, "keywords": _key_terms(highlights, 8)})
-            candidates = [item for group in zip_longest(*seen) for item in group if item and not item["needs_review"]]
+            candidates = [item for group in zip_longest(*seen) for item in group if item and not item["needs_review"] and not item["garbled"]]
             by_id = {item["revision_id"]: item for sources in by_document.values() for item in sources}
             press_sources = [dict(by_id[key], text=compact(by_id[key]["text"], 260))
                              for key in detailed_press_sources(list(by_id.values()))]
@@ -155,7 +157,7 @@ class CampaignWorkflow:
                                         None, workflow=True, db=db)
         return self.proposals(campaign_id)
 
-    def feedback(self, campaign_id, channel, request_id, feedback):
+    def feedback(self, campaign_id, channel, request_id, feedback, variant_index=None):
         with transaction(self.database) as db:
             draft = self._linked_draft(db, campaign_id, channel)
             run = self.generation.row(db, campaign_id, request_id)
@@ -165,7 +167,7 @@ class CampaignWorkflow:
             source_ids = [item["revision_id"] for item in run["context"]["sources"]]
             return self.generation.preview(campaign_id, "draft", run["provider"], draft["id"], feedback,
                                            self._fact_ids(db, campaign_id, source_ids), source_ids, None,
-                                           revised_from=request_id, workflow=True, db=db)
+                                           revised_from=request_id, revised_variant=variant_index, workflow=True, db=db)
 
     def download_proposal(self, campaign_id, request_id):
         with connection(self.database) as db:

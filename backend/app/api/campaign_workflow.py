@@ -29,6 +29,7 @@ class StartBundle(BaseModel):
 class Feedback(BaseModel):
     request_id: Identifier
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    variant_index: int | None = Field(default=None, ge=0)
 
 
 def campaign_workflow_router(workflow: CampaignWorkflow, access):
@@ -52,7 +53,7 @@ def campaign_workflow_router(workflow: CampaignWorkflow, access):
 
     @router.post("/proposals/{channel}/feedback", status_code=201)
     def feedback(campaign_id: str, channel: Channel, data: Feedback):
-        return workflow.feedback(campaign_id, channel, data.request_id, data.text)
+        return workflow.feedback(campaign_id, channel, data.request_id, data.text, data.variant_index)
 
     @router.get("/proposals/{request_id}/docx")
     def download(campaign_id: str, request_id: str):

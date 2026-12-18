@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertModal } from './modal';
+import { BannerChoices } from './banner-choices';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import { evidenceLink, type Evidence, type GenerationProvider, type GenerationRun } from './editorial-types';
 import type { ExternalStatus } from './external-settings';
@@ -162,9 +163,11 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
     await act(() => start(previews.map(item => ({ id: item.run!.id, confirmation: item.run!.external_payload_digest }))));
   }
 
-  async function feedback(item: Proposal, run: GenerationRun, text: string) {
+  async function feedback(item: Proposal, run: GenerationRun, text: string, variantIndex?: number) {
     await act(async () => {
-      const result = await request<GenerationRun>(`${path}/proposals/${item.channel}/feedback`, jsonRequest('POST', { request_id: run.id, text }));
+      const result = await request<GenerationRun>(`${path}/proposals/${item.channel}/feedback`, jsonRequest('POST', {
+        request_id: run.id, text, variant_index: variantIndex,
+      }));
       setItems(list => list.map(current => current.channel === item.channel ? { ...current, previous: run, run: result } : current));
       if (quickTool && run.provider === 'local') await start([{ id: result.id, confirmation: null }]);
       else focusPreview.current = true;
@@ -208,7 +211,8 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
                 setGranted(false);
               }} />
             <span><a href={evidenceLink(item, quickTool)} target="_blank" rel="noreferrer">{item.filename} · {sourceLabel(item.locator)}</a>
-              {item.needs_review && ' · 원문 확인 필요'}<br />{item.text}</span>
+              {item.needs_review && ' · 원문 확인 필요'}
+              {item.garbled && ' · 문장이 뒤섞였을 수 있어 기본으로 제외했습니다. 원문과 대조해 확인하세요'}<br />{item.text}</span>
           </label>)}</div>
         </details>
         <label className="guided-model">실행 방식<select value={provider} disabled={busy} onChange={event => {
@@ -251,7 +255,7 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
     {writing && <p className="spaced" role="status">AI가 선택한 문구를 작성 중입니다. 완료되는 제안부터 표시합니다.</p>}
     <div className={quickTool ? 'quick-proposal' : 'campaign-proposal-grid'}>{visibleItems.filter(item => !quickTool || item.run).map(item => <ProposalCard
       key={item.channel} item={item} busy={busy} quick={Boolean(quickTool)}
-      campaignId={campaignId} sendFeedback={(run, text) => feedback(item, run, text)}
+      campaignId={campaignId} sendFeedback={(run, text, variantIndex) => feedback(item, run, text, variantIndex)}
       download={run => act(async () => {
         const blob = await request<Blob>(`${path}/proposals/${run.id}/docx`);
         const url = URL.createObjectURL(blob);
@@ -261,8 +265,10 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
         link.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       })}
-      apply={run => act(async () => {
-        await request(`${campaign}/generation/${run.id}/apply`, jsonRequest('POST', { expected_revision_id: item.revision_id }));
+      apply={(run, variantIndex) => act(async () => {
+        await request(`${campaign}/generation/${run.id}/apply`, jsonRequest('POST', {
+          expected_revision_id: item.revision_id, variant_index: variantIndex,
+        }));
         await refresh();
       })} cancel={run => act(async () => {
         await request(`${campaign}/generation/${run.id}/cancel`, { method: 'POST' }); await refresh();
@@ -271,13 +277,18 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
 }
 
 function ProposalCard({ item, campaignId, busy, quick, sendFeedback, apply, cancel, download }: {
-  item: Proposal; campaignId: string; busy: boolean; sendFeedback: (run: GenerationRun, text: string) => Promise<void>;
-  quick: boolean; apply: (run: GenerationRun) => Promise<void>; cancel: (run: GenerationRun) => Promise<void>;
+  item: Proposal; campaignId: string; busy: boolean; sendFeedback: (run: GenerationRun, text: string, variantIndex?: number) => Promise<void>;
+  quick: boolean; apply: (run: GenerationRun, variantIndex?: number) => Promise<void>; cancel: (run: GenerationRun) => Promise<void>;
   download: (run: GenerationRun) => Promise<void>;
 }) {
   const [notes, setNotes] = useState('');
   const [copyStatus, setCopyStatus] = useState('');
+  const [variantChoice, setVariantChoice] = useState<{ runId: string; index: number }>();
   const result = item.run?.status === 'succeeded' ? item.run : item.previous;
+  const variants = result?.result?.variants;
+  const appliedVariant = result?.result?.applied_variant_index;
+  const selected = variantChoice && variantChoice.runId === result?.id ? variantChoice.index : appliedVariant ?? 0;
+  const citations = variants?.[selected]?.citations ?? result?.result?.citations ?? [];
   useEffect(() => { setNotes(''); setCopyStatus(''); }, [result?.id]);
   const run = item.run;
   const working = !!run && ['preview', 'running', 'queued'].includes(run.status);
@@ -290,19 +301,20 @@ function ProposalCard({ item, campaignId, busy, quick, sendFeedback, apply, canc
     {result?.result?.fields && <>
       {run !== result && <p className="subtle">마지막으로 완료한 제안</p>}
       {result.context.revision_feedback && <p className="subtle">반영을 요청한 피드백 · {result.context.question}</p>}
-      {Object.entries(result.result.fields).map(([key, value]) => <div className="proposal-field" key={key}>
+      {variants ? <BannerChoices key={result.id} variants={variants} selected={selected} notice={result.result.variant_notice}
+        onSelect={index => setVariantChoice({ runId: result.id, index })} /> : Object.entries(result.result.fields).map(([key, value]) => <div className="proposal-field" key={key}>
         <strong>{item.fields[key]}</strong><p className="preserve">{value}</p>
         {item.channel === 'press_request' && key === 'body' && <p className="subtle">
           본문 {Array.from(value.trim().replace(/\s+/g, ' ')).length}자 · {value.split(/\r?\n/).filter(line => line.trim()).length}문단
           {' / 견본 목표 약 600~850자 · 3~6문단'}
         </p>}
       </div>)}
-      <details><summary>인용 근거와 확인 사항</summary>
-        <ul>{result.context.sources.filter(source => result.result!.citations.includes(source.revision_id)).map(source =>
+      <details><summary>{variants ? `${selected + 1}번 후보의 인용 근거와 확인 사항` : '인용 근거와 확인 사항'}</summary>
+        <ul>{result.context.sources.filter(source => citations.includes(source.revision_id)).map(source =>
           <li key={source.revision_id}><a href={evidenceLink(source, quick ? item.channel : undefined)}>{source.filename} · {sourceLabel(source.locator)}</a></li>)}</ul>
         {result.result.questions.map(question => <p key={question}>{question}</p>)}
       </details>
-      {quick ? <div className="actions">
+      {quick ? !variants && <div className="actions">
         <button type="button" onClick={() => {
           const text = Object.values(result.result!.fields!).filter(value => value.trim()).join('\n\n');
           void navigator.clipboard.writeText(text).then(() => setCopyStatus('복사했습니다.'))
@@ -312,16 +324,17 @@ function ProposalCard({ item, campaignId, busy, quick, sendFeedback, apply, canc
           onClick={() => void download(result)}>Word 초안 다운로드</button>}
         <span role="status">{copyStatus}</span>
       </div> : <div className="actions">
-        {result.applied_revision_id ? <span role="status">편집본에 적용했습니다.</span> : result.base_revision_id === item.revision_id
-          ? <button type="button" disabled={busy || working} onClick={() => void apply(result)}>제안을 편집본에 적용</button>
+        {result.applied_revision_id ? <span role="status">{appliedVariant !== undefined ? `${appliedVariant + 1}번 후보를 ` : ''}편집본에 적용했습니다.</span> : result.base_revision_id === item.revision_id
+          ? <button type="button" disabled={busy || working} onClick={() => void apply(result, variants ? selected : undefined)}>
+            {variants ? '선택한 후보를 편집본에 적용' : '제안을 편집본에 적용'}</button>
           : <span>편집본이 바뀌었습니다. 다시 제안받아 적용하세요.</span>}
         {editLink && <a href={editLink}>편집·검토·내보내기</a>}
       </div>}
       {result.provider !== 'demo' && <form className="form-stack" onSubmit={event => {
         event.preventDefault();
-        void sendFeedback(result, notes);
+        void sendFeedback(result, notes, variants ? selected : undefined);
       }}>
-        <label>수정 요청<textarea value={notes} required maxLength={500} rows={2} disabled={working || busy}
+        <label>{variants ? `${selected + 1}번 후보 수정 요청` : '수정 요청'}<textarea value={notes} required maxLength={500} rows={2} disabled={working || busy}
           placeholder="예: 학습 효과보다 실전 문제 구성부터 소개해 주세요."
           onChange={event => setNotes(event.target.value)} /></label>
         <button className="ghost" disabled={!notes.trim() || working || busy}>피드백으로 다시 제안</button>

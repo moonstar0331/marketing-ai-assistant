@@ -62,8 +62,10 @@ class ChatGPTSignInTests(unittest.TestCase):
             self.assertNotIn("max_output_tokens", body)
             self.assertEqual(request.headers["Authorization"], "Bearer renewed-access-token")
             if "text" in body:
-                source = body["text"]["format"]["schema"]["properties"]["citations"]["items"]["enum"][0]
-                result = json.dumps({"fields": {"copy": "교재 안내"}, "citations": [source], "questions": []})
+                schema = body["text"]["format"]["schema"]["properties"]
+                source = schema["variants"]["items"]["properties"]["citations"]["items"]["enum"][0]
+                result = json.dumps({"variants": [{"copy": copy, "citations": [source]}
+                                                  for copy in ("교재 안내", "교재 미리 보기", "새 교재 만나기")], "questions": []})
             else:
                 self.assertFalse(body["store"])
                 self.assertTrue(body["stream"])
@@ -152,6 +154,7 @@ class ChatGPTSignInTests(unittest.TestCase):
                 break
             time.sleep(.05)
         self.assertEqual(run["status"], "succeeded", run["error"])
+        self.assertEqual(len(run["result"]["variants"]), 3)
         payloads = [json.loads(request.content) for request in self.requests if request.url.path == "/v1/responses"]
         self.assertEqual(len(payloads), 1)
         self.assertIs(payloads[0]["store"], False)

@@ -33,6 +33,10 @@ class Current(BaseModel):
     expected_revision_id: int = Field(gt=0)
 
 
+class ApplyProposal(Current):
+    variant_index: int | None = Field(default=None, ge=0)
+
+
 class Rules(BaseModel):
     limits: dict[str, Annotated[int, Field(ge=1, le=500)]] = Field(max_length=12)
     blocked: list[Short] = Field(max_length=30)
@@ -254,7 +258,7 @@ def editorial_router(catalog: Catalog, documents: Documents, facts: Facts, draft
         return generation.transition(campaign_id, request_id, start=False)
 
     @router.post(path + "/generation/{request_id}/apply")
-    def apply(campaign_id: str, request_id: str, data: Current):
-        return generation.apply(campaign_id, request_id, data.expected_revision_id)
+    def apply(campaign_id: str, request_id: str, data: ApplyProposal):
+        return generation.apply(campaign_id, request_id, data.expected_revision_id, data.variant_index)
 
     return router

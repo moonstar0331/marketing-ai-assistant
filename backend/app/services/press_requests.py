@@ -37,6 +37,19 @@ PRESS_SAMPLE_GUIDE = PRESS_FORMAT_GUIDE.replace(
     "출간 배경에서 권별 또는 단계별 구성, 구체적인 학습 활용 방법, 해설·워크북 등의 차별점으로 이어서 쓴다. ",
 )
 DIRECT_QUOTE = re.compile(r'“([^”\n]+)”|"([^"\n]+)"')
+SENTENCE_BREAK = re.compile(r"[가-힣)\]][.!?]\s+(?=[가-힣])")
+ORPHAN_TAIL = re.compile(r"다[.]\s+(?:습니다|니다)[.]\s*$")
+
+
+def garbled_text(text: str, method: str | None = None) -> bool:
+    """Detect multi-column PDF lines whose sentences were read across columns and interleaved."""
+    if method not in ("pdf", "ocr"):
+        return False  # spreadsheet cells and plain text legitimately hold several sentences on one line
+    for line in (part.strip() for part in text.splitlines()):
+        # A single line holding several sentence ends or a dangling verb ending is not a sentence from one column.
+        if len(SENTENCE_BREAK.findall(line)) >= 2 or ORPHAN_TAIL.search(line):
+            return True
+    return False
 
 
 def copy_paragraphs(text: str) -> list[str]:
@@ -77,7 +90,7 @@ def recommended_press_sources(sources: list[dict]) -> list[int]:
     by_document = defaultdict(list)
     for source in sources:
         text, locator = source["text"][:240], source["locator"]
-        if source["needs_review"] or EXERCISE.search(text):
+        if source["needs_review"] or EXERCISE.search(text) or garbled_text(source["text"], source.get("method")):
             continue
         label = locator.get("header", "")
         topics = set(TOPICS.findall(text))
@@ -111,7 +124,7 @@ def detailed_press_sources(sources: list[dict]) -> list[int]:
     summary = recommended_press_sources(sources)
     metadata, descriptions = [], defaultdict(list)
     for source in sources:
-        if source["needs_review"]:
+        if source["needs_review"] or garbled_text(source["text"], source.get("method")):
             continue
         text = " ".join(source["text"].split())
         header = source["locator"].get("header", "")

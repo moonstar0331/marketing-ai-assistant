@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertModal } from './modal';
+import { BannerChoices } from './banner-choices';
 import { campaignApi, campaignLink, errorMessage, jsonRequest, type RequestApi } from './api';
 import { evidenceLink, type ContentIndex, type DraftDetail, type Evidence, type GenerationOptions, type GenerationProvider, type GenerationRun } from './editorial-types';
 import { sourceLabel } from './source-viewer';
@@ -50,7 +51,7 @@ function SourceExcerptSelection({ sources, recommended, external }: {
 
 export function GenerationPanel({ campaignId, request, content, draft, beforePreview, applyDraft, refreshKey, selectedQuestion }: {
   campaignId: string; request: RequestApi; content: ContentIndex; draft?: DraftDetail; beforePreview?: () => Promise<number>;
-  applyDraft?: (requestId: string) => Promise<DraftDetail>; refreshKey?: string; selectedQuestion?: string;
+  applyDraft?: (requestId: string, variantIndex?: number) => Promise<DraftDetail>; refreshKey?: string; selectedQuestion?: string;
 }) {
   const [options, setOptions] = useState<GenerationOptions>();
   const [runs, setRuns] = useState<GenerationRun[]>([]);
@@ -64,9 +65,14 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
   const defaultProvider = content.is_demo ? 'demo' : options?.external.available ? 'openai' : 'local';
   const provider = providerChoice ?? defaultProvider;
   const [consent, setConsent] = useState('');
+  const [variantChoice, setVariantChoice] = useState<{ runId: string; index: number }>();
   const path = `${campaignApi(campaignId)}/generation`;
   const draftId = draft?.id ?? null;
   const run = runs.find(item => item.id === chosen) ?? (chosen ? linkedRun : linkedRun ?? runs[0]);
+  const variants = run?.result?.variants;
+  const appliedVariant = run?.result?.applied_variant_index;
+  const selected = variantChoice && variantChoice.runId === run?.id ? variantChoice.index : appliedVariant ?? 0;
+  const citations = variants?.[selected]?.citations ?? run?.result?.citations ?? [];
   const pending = runs.some(item => item.status === 'queued' || item.status === 'running');
   const from = new URLSearchParams(window.location.search).get('from') ?? '';
   const linkedId = draft ? null : new URLSearchParams(window.location.search).get('followup');
@@ -171,8 +177,9 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
     setError('');
     setBusy(true);
     try {
-      const result = await applyDraft(run.id);
-      remember({ ...run, applied_revision_id: result.current_revision_id });
+      const result = await applyDraft(run.id, variants ? selected : undefined);
+      const outcome = run.result && variants ? { ...run.result, applied_variant_index: selected } : run.result;
+      remember({ ...run, result: outcome, applied_revision_id: result.current_revision_id });
     } catch (error) { setError(errorMessage(error)); }
     finally { setBusy(false); }
   }
@@ -296,9 +303,12 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
       {run.result?.answer && <p className="preserve">{run.result.answer}</p>}
       {run.result?.fields && draft && <div className="work-grid">
         <div><h4>현재 저장본</h4>{Object.entries(run.result.fields).map(([key]) => <p key={key} className="preserve">{content.templates[draft.channel].fields[key]} · {draft.revision.fields[key] || '비어 있음'}</p>)}</div>
-        <div><h4>AI 제안</h4>{Object.entries(run.result.fields).map(([key, value]) => <p key={key} className="preserve">{content.templates[draft.channel].fields[key]} · {value}</p>)}</div>
+        <div><h4>AI 제안</h4>{variants ? <BannerChoices key={run.id} variants={variants} selected={selected}
+          notice={run.result.variant_notice} onSelect={index => setVariantChoice({ runId: run.id, index })} />
+          : Object.entries(run.result.fields).map(([key, value]) => <p key={key} className="preserve">{content.templates[draft.channel].fields[key]} · {value}</p>)}</div>
       </div>}
-      {run.result?.citations.map(id => {
+      {variants && citations.length > 0 && <h4>{selected + 1}번 후보의 인용 근거</h4>}
+      {citations.map(id => {
         const source = run.context.sources.find(item => item.revision_id === id);
         return source ? <p key={id}><a href={evidenceLink(source)}>{source.filename} · {sourceLabel(source.locator)}</a></p> : null;
       })}
@@ -315,8 +325,9 @@ export function GenerationPanel({ campaignId, request, content, draft, beforePre
             }}>{prompt}</button>}
         </li>)}</ul>
       </div>}
-      {run.result?.fields && !run.applied_revision_id && <button disabled={busy || draft?.current_revision_id !== run.base_revision_id} onClick={() => void apply()}>제안을 편집본에 적용</button>}
-      {run.applied_revision_id && <p role="status">편집본에 적용했습니다.</p>}
+      {run.result?.fields && !run.applied_revision_id && <button disabled={busy || draft?.current_revision_id !== run.base_revision_id}
+        onClick={() => void apply()}>{variants ? '선택한 후보를 편집본에 적용' : '제안을 편집본에 적용'}</button>}
+      {run.applied_revision_id && <p role="status">{appliedVariant !== undefined ? `${appliedVariant + 1}번 후보를 ` : ''}편집본에 적용했습니다.</p>}
     </div>}
   </section>;
 }

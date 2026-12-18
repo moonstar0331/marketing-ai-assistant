@@ -641,6 +641,20 @@ table.metrics tbody th[scope="row"] { min-width: 9.5rem; }
 .proposal-state[data-status="succeeded"] { background: var(--ok-wash); color: var(--ok); }
 .proposal-state[data-status="failed"] { background: var(--bad-wash); color: var(--bad); }
 .proposal-state:is([data-status="preview"], [data-status="queued"], [data-status="running"]) { background: var(--info-wash); color: var(--info); }
+.banner-choices { display: grid; gap: var(--space-2); min-width: 0; padding: 0; border: 0; }
+.banner-choices legend { padding: 0; margin-bottom: var(--space-2); }
+.banner-choice {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.banner-choice :is(small, strong) { display: block; }
+.banner-choice:hover, .banner-choice:has(input:checked) { background: var(--accent-wash); border-color: var(--accent-text); }
+.banner-choice:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.banner-results .actions { margin-top: var(--space-3); align-items: center; }
 .guided-channels { display: flex; flex-wrap: wrap; column-gap: var(--space-4); }
 .guided-sources { display: grid; gap: var(--space-1); max-height: min(22rem, 55vh); overflow: auto; padding: var(--space-2); overflow-wrap: anywhere; }
 .guided-sources > .check { align-items: flex-start; }

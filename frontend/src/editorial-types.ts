@@ -6,6 +6,7 @@ import type { Locator } from './source-viewer';
 export type Evidence = {
   revision_id: number; campaign_id: string; version_id: string; block_id: string; unit_key: string;
   filename: string; version: number; edition: string; text: string; locator: Locator; needs_review: boolean;
+  garbled?: boolean;
 };
 export type Candidate = { id: string; value: string; unit: string; source: Evidence };
 export type Fact = {
@@ -46,6 +47,7 @@ export type ContentIndex = { drafts: DraftItem[]; templates: Record<string, Temp
 export type GenerationOptions = { facts: Fact[]; sources: Evidence[]; external: ExternalStatus;
   external_source_ids: number[]; external_memo_allowed: boolean; press_source_ids: number[]; external_press_source_ids: number[] };
 export type GenerationProvider = 'local' | 'demo' | 'openai';
+export type BannerVariant = { copy: string; citations: number[] };
 export type GenerationRun = {
   id: string; draft_id: string | null; base_revision_id: number | null; purpose: 'draft' | 'question'; model: string;
   provider: GenerationProvider;
@@ -55,7 +57,10 @@ export type GenerationRun = {
   status: 'preview' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   context: { facts: { id: string; label: string; value: string; unit: string }[]; sources: Evidence[]; related: { channel: string; text: string } | null; question: string;
     conversation?: { question: string; answer: string }[]; revision_feedback?: { from: string; fields: Record<string, string> } };
-  result: { citations: number[]; questions: string[]; fields?: Record<string, string>; answer?: string } | null;
+  result: {
+    citations: number[]; questions: string[]; fields?: Record<string, string>; answer?: string;
+    variants?: BannerVariant[]; variant_notice?: string; applied_variant_index?: number;
+  } | null;
   error: string | null; applied_revision_id: number | null; elapsed_ms: number | null;
   usage: { input_tokens: number | null; output_tokens: number | null } | null;
 };

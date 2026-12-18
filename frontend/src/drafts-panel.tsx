@@ -194,13 +194,13 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange 
     }))));
   }
 
-  async function applyDraft(requestId: string) {
+  async function applyDraft(requestId: string, variantIndex?: number) {
     setError('');
     setBusy(true);
     try {
       const expected = await flush();
       const next = await request<DraftDetail>(`${campaignApi(campaignId)}/generation/${requestId}/apply`,
-        jsonRequest('POST', { expected_revision_id: expected }));
+        jsonRequest('POST', { expected_revision_id: expected, variant_index: variantIndex }));
       accept(next);
       setStatus('AI 초안을 편집본에 적용했습니다.');
       setView('write');
