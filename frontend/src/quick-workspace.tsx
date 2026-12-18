@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { campaignApi, errorMessage, quickLink, type Campaign, type RequestApi } from './api';
 import { CampaignProposals } from './campaign-workflow';
-import { acceptedDocuments, DocumentsPanel, type ImportOutcome } from './documents';
+import { acceptedDocuments, documentUploadHint, DocumentsPanel, type ImportOutcome } from './documents';
 import { AlertModal } from './modal';
 import { RemoveButton } from './trash';
 
@@ -99,7 +99,8 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
         <h2 id="quick-upload-title">참고자료 올리기</h2>
         <p className="subtle" id="quick-upload-hint">교재 소개서나 원고를 올리면 바로 작업할 수 있습니다. PDF, Word, Excel, 이미지, 텍스트 파일을 여러 개 선택할 수 있습니다.</p>
         <form className="form-stack" onSubmit={event => void upload(event)}>
-          <label>파일 선택<input type="file" name="files" required multiple accept={acceptedDocuments} aria-describedby="quick-upload-hint" /></label>
+          <label>파일 선택<input type="file" name="files" required multiple accept={acceptedDocuments} aria-describedby="quick-upload-hint quick-upload-limit" /></label>
+          <small id="quick-upload-limit">{documentUploadHint}</small>
           <button className="primary" disabled={uploading}>{uploading ? '파일 올리는 중…' : '파일 올리기'}</button>
         </form>
       </section>

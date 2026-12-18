@@ -7,6 +7,7 @@ import { RemoveButton } from './trash';
 
 export type ImportOutcome = { filename: string; error?: string; duplicate?: boolean; version?: Version };
 export const acceptedDocuments = '.pdf,.png,.jpg,.jpeg,.docx,.xlsx,.md,.txt';
+export const documentUploadHint = '파일당 PDF 300MiB, 이미지·Word·Excel 128MiB, 텍스트 2MiB까지 올릴 수 있습니다. 한 번에 총 400MiB를 넘지 않아야 합니다.';
 
 const states: Record<string, string> = {
   queued: '대기', running: '처리 중', completed: '완료', partial: '일부 실패', failed: '실패', cancelled: '취소',
@@ -144,7 +145,8 @@ export function DocumentsPanel({ campaignId, request, quickTool, onDocumentChang
       </select></label>
     </details>}
     <form className="form-stack" onSubmit={importFiles}>
-      <label>파일 선택<input required name="files" type="file" multiple={!target} accept={acceptedDocuments} /></label>
+      <label>파일 선택<input required name="files" type="file" multiple={!target} accept={acceptedDocuments} aria-describedby="document-upload-hint" /></label>
+      <small id="document-upload-hint">{documentUploadHint}</small>
       <button className="primary" disabled={uploading}>{uploading ? '올리는 중…' : quickTool ? '파일 추가' : '파일 등록'}</button>
     </form>
     <details className="spaced">

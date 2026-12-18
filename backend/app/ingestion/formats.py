@@ -11,10 +11,11 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-MAX_FILE_BYTES = 24 * 1024 * 1024
-MAX_PDF_BYTES = 220 * 1024 * 1024
-MAX_REQUEST_BYTES = 260 * 1024 * 1024
+MAX_FILE_BYTES = 128 * 1024 * 1024
+MAX_PDF_BYTES = 300 * 1024 * 1024
+MAX_REQUEST_BYTES = 400 * 1024 * 1024
 MAX_TEXT_BYTES = 2 * 1024 * 1024
+MAX_OFFICE_UNCOMPRESSED_BYTES = 192 * 1024 * 1024
 MAX_PAGES = 200
 MAX_IMAGE_PIXELS = 20_000_000
 MAX_RENDER_PIXELS = 12_000_000
@@ -27,6 +28,14 @@ EXTENSIONS = {".pdf": "pdf", ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".d
 
 def filename_of(name: str) -> str:
     return re.sub(r"[\x00-\x1f\x7f]", "", name.replace("\\", "/").rsplit("/", 1)[-1]).strip()[:240]
+
+
+def file_size_limit(file_format: str) -> int:
+    if file_format == "pdf":
+        return MAX_PDF_BYTES
+    if file_format in {"text", "markdown"}:
+        return MAX_TEXT_BYTES
+    return MAX_FILE_BYTES
 
 
 def text_content(stream: BinaryIO) -> str:
@@ -55,9 +64,11 @@ def inspect(stream: BinaryIO, filename: str) -> tuple[str, int]:
     stream.seek(0, 2)
     size = stream.tell()
     stream.seek(0)
-    limit = MAX_PDF_BYTES if expected == "pdf" else MAX_FILE_BYTES
-    if not 0 < size <= limit:
-        raise ValueError(f"빈 파일은 등록할 수 없으며 파일당 최대 크기는 {limit // (1024 * 1024)}MiB입니다.")
+    limit = file_size_limit(expected)
+    if size == 0:
+        raise ValueError("빈 파일은 등록할 수 없습니다.")
+    if size > limit:
+        raise ValueError(f"파일당 최대 {limit // (1024 * 1024)}MiB까지 등록할 수 있습니다.")
     try:
         if expected == "pdf":
             if not stream.read(1024).lstrip().startswith(b"%PDF-"):
@@ -80,8 +91,10 @@ def inspect(stream: BinaryIO, filename: str) -> tuple[str, int]:
                 document = "word/document.xml" if expected == "docx" else "xl/workbook.xml"
                 if not {"[Content_Types].xml", document} <= names or any(entry.flag_bits & 1 for entry in entries):
                     raise ValueError(f"읽을 수 있는 {expected.upper()} 파일을 선택해 주세요.")
-                if len(entries) > 3000 or sum(entry.file_size for entry in entries) > 96 * 1024 * 1024:
-                    raise ValueError(f"{expected.upper()}의 압축 해제 크기가 제한을 초과했습니다.")
+                if len(entries) > 3000:
+                    raise ValueError(f"{expected.upper()}의 내부 파일이 너무 많습니다.")
+                if sum(entry.file_size for entry in entries) > MAX_OFFICE_UNCOMPRESSED_BYTES:
+                    raise ValueError(f"{expected.upper()}의 압축 해제 크기는 최대 {MAX_OFFICE_UNCOMPRESSED_BYTES // (1024 * 1024)}MiB입니다.")
             if expected == "xlsx":
                 stream.seek(0)
                 with closing(load_workbook(stream, read_only=True, data_only=True, keep_links=False)) as book:

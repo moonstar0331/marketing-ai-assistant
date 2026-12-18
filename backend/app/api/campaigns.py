@@ -10,7 +10,7 @@ from starlette.datastructures import UploadFile
 
 from app.db.catalog import Catalog
 from app.db.documents import Documents
-from app.ingestion.formats import MAX_FILE_BYTES, MAX_PDF_BYTES, MAX_TEXT_BYTES, filename_of, inspect
+from app.ingestion.formats import MAX_TEXT_BYTES, file_size_limit, filename_of, inspect
 from app.ingestion.pages import preview_image
 from app.services.search import Search
 
@@ -83,7 +83,7 @@ def build_router(catalog: Catalog, documents: Documents, search: Search, require
         if not filename:
             raise ValueError("파일 이름이 필요합니다.")
         file_format, units = inspect(source, filename)
-        sha, size = documents.workspace.store_original(source, max_bytes=MAX_PDF_BYTES if file_format == "pdf" else MAX_FILE_BYTES)
+        sha, size = documents.workspace.store_original(source, max_bytes=file_size_limit(file_format))
         return file_format, sha, size, units
 
     def register(campaign_id, filename, stored, document_id):

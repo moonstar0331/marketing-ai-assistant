@@ -4,10 +4,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pypdfium2
 from docx import Document
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app.api.sessions import Sessions
 from app.config import Settings
@@ -82,6 +84,33 @@ class CampaignEvidenceTests(unittest.TestCase):
             "approved": True, "activate": activate,
         })
         self.assertEqual(result.status_code, 200, result.text)
+
+    def test_reference_upload_limits_apply_to_quick_and_campaign(self):
+        campaign = self.campaign("초판", "자료 용량")
+        image = io.BytesIO()
+        Image.new("RGB", (12, 12), "white").save(image, format="PNG")
+        files = {"files": ("교재 표지.png", image.getvalue())}
+
+        for url in ("/api/quick", campaign + "/documents"):
+            with self.subTest(url=url):
+                with patch("app.main.MAX_REQUEST_BYTES", 1024 * 1024):
+                    too_large = self.client.post(
+                        url, headers={**self.headers, "Content-Length": str(1024 * 1024 + 1)}, content=b"",
+                    )
+                    self.assertEqual(too_large.status_code, 413)
+                    self.assertIn("1MiB", too_large.json()["detail"])
+                with patch("app.ingestion.formats.MAX_FILE_BYTES", len(image.getvalue()) - 1):
+                    rejected = self.client.post(url, headers=self.headers, files=files)
+                    self.assertEqual(rejected.status_code, 200, rejected.text)
+                    reply = rejected.json()
+                    outcome = reply["outcomes"][0] if isinstance(reply, dict) else reply[0]
+                    self.assertIn("파일당 최대", outcome["error"])
+                with patch("app.ingestion.formats.MAX_FILE_BYTES", len(image.getvalue())):
+                    accepted = self.client.post(url, headers=self.headers, files=files)
+                    self.assertEqual(accepted.status_code, 200, accepted.text)
+                    reply = accepted.json()
+                    outcome = reply["outcomes"][0] if isinstance(reply, dict) else reply[0]
+                    self.assertIn("version", outcome)
 
     def test_campaign_and_approval_version_scope_and_original_revision(self):
         reference = self.campaign("2025년판", "구판")
