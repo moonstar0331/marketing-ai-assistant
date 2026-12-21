@@ -151,9 +151,10 @@ def _validate(result: dict, context: dict, purpose: str) -> dict:
         notes = request_length_notes(fields)
         if context["press_format"] == "gpt" and (body_size < PRESS_BODY_MIN or paragraphs < PRESS_BODY_PARAGRAPHS[0]):
             if press_evidence_size(context["sources"]) >= 550:
-                raise Conflict(f"본문 {body_size}자·{paragraphs}문단이 견본 분량에 못 미쳤습니다. "
-                               f"본문 {PRESS_BODY_MIN}자 이상, 3문단 이상을 목표로 다시 요청해 주세요.")
-            notes.insert(0, "선택한 발췌에 자세한 설명이 적어 짧은 초안이 만들어졌습니다. 책소개·출판사 리뷰·교재 구성 원문을 골라 다시 요청해 주세요.")
+                notes.insert(0, f"본문 {body_size}자·{paragraphs}문단으로 견본 분량에 못 미쳤습니다. "
+                                f"본문 {PRESS_BODY_MIN}자 이상, 3문단 이상이 필요하면 다시 요청해 주세요.")
+            else:
+                notes.insert(0, "선택한 발췌에 자세한 설명이 적어 짧은 초안이 만들어졌습니다. 책소개·출판사 리뷰·교재 구성 원문을 골라 다시 요청해 주세요.")
         result["questions"] = list(dict.fromkeys([*notes, *questions]))[:12]
     return result
 

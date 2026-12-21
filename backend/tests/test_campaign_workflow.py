@@ -445,5 +445,5 @@ class CampaignWorkflowTests(unittest.TestCase):
             {"id": run["id"], "confirmation": run["external_payload_digest"]},
         ]})
         cards = self.wait(lambda items: items[0]["run"]["status"] in ("failed", "succeeded"), self.workflow + "/proposals")
-        self.assertEqual(cards[0]["run"]["status"], "failed")
-        self.assertIn("견본 분량에 못 미쳤습니다", cards[0]["run"]["error"])
+        self.assertEqual(cards[0]["run"]["status"], "succeeded", cards[0]["run"]["error"])
+        self.assertIn("견본 분량에 못 미쳤습니다", cards[0]["run"]["result"]["questions"][0])

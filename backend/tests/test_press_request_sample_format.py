@@ -38,8 +38,9 @@ class PressRequestSampleFormatTests(unittest.TestCase):
     def test_ample_evidence_requires_full_paragraphs_and_supported_quotes(self):
         self.assertEqual(_validate(self.result(), self.context, "draft")["questions"], [])
         self.assertIn("3인칭 기사체", Generation.messages(self.context)[0]["content"])
-        with self.assertRaisesRegex(Conflict, "견본 분량"):
-            _validate(self.result(body=self.fields["body"].split("\n\n")[0]), self.context, "draft")
+        short = _validate(self.result(body=self.fields["body"].split("\n\n")[0]), self.context, "draft")
+        self.assertIn("견본 분량에 못 미쳤습니다", short["questions"][0])
+        self.assertEqual(short["fields"]["body"], self.fields["body"].split("\n\n")[0])
         with self.assertRaisesRegex(Conflict, "직접 인용"):
             _validate(self.result(closing="담당자는 “이 문장은 참고자료에 없는 발언이다”라고 설명했다."), self.context, "draft")
 
