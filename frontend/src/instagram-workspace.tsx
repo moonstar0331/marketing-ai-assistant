@@ -8,13 +8,15 @@ import './instagram.css';
 
 const roles = { cover: '교재 소개', comparison: '교재 비교', example: '본문 미리보기', supplement: '워크북·부록' } as const;
 type Role = keyof typeof roles;
+const backgrounds = { blue: '파랑', purple: '보라', red: '로즈', green: '초록', sand: '샌드' } as const;
+type Background = keyof typeof backgrounds;
 const cropLabels = { left: '왼쪽', top: '위', right: '오른쪽', bottom: '아래' } as const;
 type Crop = Record<keyof typeof cropLabels, number>;
 type Card = { role: Role; version_id: string; crop: Crop; secondary_crop?: Crop | null; title: string; text: string };
 type Book = { version_id: string; crop: Crop; title: string; audience: string; count: number | null; evidence_ids: number[];
   reviewed: boolean; description: string };
 type Layout = { cards: Card[]; books: Book[]; caption: string; hashtags: string; scan_source_ids: number[];
-  series_title: string; kicker: string; publisher: string };
+  series_title: string; kicker: string; publisher: string; background: Background | 'auto'; suggested_background: Background };
 type Saved = { id: string; revision_id: number; layout: Layout; citations: number[] };
 type Source = {
   id: string; filename: string; width: number; height: number; book: Book; approved: boolean;
@@ -355,6 +357,11 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
 
         <fieldset disabled={busy} className="instagram-fields">
           <legend>카드 편집</legend>
+          <label>배경 색상<select value={layout.background}
+            onChange={event => change({ ...layout, background: event.currentTarget.value as Layout['background'] })}>
+            <option value="auto">표지 색상에 맞춤 · {backgrounds[layout.suggested_background]}</option>
+            {(Object.entries(backgrounds) as [Background, string][]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></label>
           <details className="instagram-item">
             <summary>카드 공통 표기</summary>
             <div className="form-stack">

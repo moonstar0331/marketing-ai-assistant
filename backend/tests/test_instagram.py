@@ -182,6 +182,27 @@ class InstagramTests(unittest.TestCase):
         self.assertFalse(self.local)
         self.assertFalse(self.sent)
 
+    def test_background_follows_the_cover_and_a_manual_choice_is_saved(self):
+        base, _ = self.create_work([self.image("교재 상세.jpg", 940, "red")])
+        path = base + "/instagram"
+        inventory = self.send("GET", path).json()
+        layout = inventory["initial"]
+        self.assertEqual((layout["background"], layout["suggested_background"]), ("auto", "red"))
+        auto_image = self.send("GET", path + f"/suggestions/{inventory['suggestion_id']}/0.jpg").content
+        initial = self.send("PUT", path, {"layout": layout, "revision_id": None}).json()
+        layout["background"] = "sand"
+        saved = self.send("PUT", path, {"layout": layout, "revision_id": initial["revision_id"]}).json()
+        revision = saved["revision_id"]
+        self.assertEqual(saved["layout"]["background"], "sand")
+        manual_image = self.send("GET", path + f"/cards/{revision}/0.jpg").content
+        self.assertNotEqual(manual_image, auto_image)
+        with Image.open(io.BytesIO(auto_image)) as auto, Image.open(io.BytesIO(manual_image)) as manual:
+            self.assertLess(auto.getpixel((540, 30))[1], 100)
+            self.assertGreater(manual.getpixel((540, 30))[1], 180)
+        output = self.send("POST", path + "/export", {"revision_id": revision})
+        with ZipFile(io.BytesIO(output.content)) as archive:
+            self.assertEqual(archive.read("01-cover.jpg"), manual_image)
+
     def test_quick_layout_zip_is_identical_to_preview_and_stale_sources_block_export(self):
         base, docs = self.create_work()
         path = base + "/instagram"

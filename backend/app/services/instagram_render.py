@@ -1,20 +1,45 @@
 import io
 import os
+from collections import Counter
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from app.db.documents import Conflict
 from app.ingestion.formats import oriented_image
 
 WIDTH, HEIGHT = 1080, 1350
-INK, BLUE, PAPER = "#13294c", "#144b8c", "#f0f7fe"
+INK = "#13294c"
 TABS = {"comparison": "교재별\n학습 구성", "example": "주제별\n본문 예시", "supplement": "워크북·미니북\n반복 학습"}
 BOOK_COLORS = (("#e2eefb", "#bfd9f4", "#164984"), ("#f0e5f4", "#dbc0e9", "#66367c"),
                ("#fceae7", "#f6c9c6", "#9b293c"))
 # The series' long detail sheet shares these physical cover edges across its editions and resolutions.
 DETAIL_COVER = ((26.1, 4.24), (29.1, 4.12), (74.0, 4.47), (74.0, 9.41), (29.1, 9.89), (26.1, 9.65))
+
+
+@dataclass(frozen=True)
+class Palette:
+    top: str
+    bottom: str
+    glow: str
+    headline: str
+    text: str
+    accent: str
+    pill: str
+    ink: str
+    tab: str
+    paper: str
+
+
+PALETTES = {
+    "blue": Palette("#234eaa", "#193681", "#127a9d", "#fff1b4", "#ffffff", "#bde8ff", "#c4e7f8", "#183b73", "#0d2762", "#f0f7fe"),
+    "purple": Palette("#613b78", "#35234f", "#765076", "#fff0cf", "#ffffff", "#efd6f9", "#f1d9ef", "#50275d", "#321941", "#f8f2fa"),
+    "red": Palette("#983d55", "#602238", "#9b4d49", "#fff1d5", "#ffffff", "#ffdfdf", "#fbd9d6", "#632637", "#522031", "#fff6f4"),
+    "green": Palette("#246351", "#163e37", "#28685c", "#fcf4cf", "#ffffff", "#d0f2dd", "#d9f0df", "#204d42", "#17362e", "#f1f8f3"),
+    "sand": Palette("#eee5d3", "#d9c2a4", "#f7eee0", "#432c26", "#432c26", "#654930", "#fff5df", "#4e3625", "#e3cfb3", "#fffaf2"),
+}
 
 
 @lru_cache(maxsize=32)
@@ -94,28 +119,51 @@ def _fragment(source, crop, *, cutout=False):
         raise Conflict("선택한 이미지를 열 수 없습니다. 원본 파일을 확인해 주세요.") from error
 
 
-@lru_cache(maxsize=2)
-def _background(hero):
+def suggest_background(source, crop, *, cutout=False):
+    fragment = _fragment(source, crop, cutout=cutout)
+    fragment.thumbnail((100, 100), Image.Resampling.LANCZOS)
+    alpha = fragment.getchannel("A") if fragment.mode == "RGBA" else Image.new("L", fragment.size, 255)
+    tones = Counter()
+    for (hue, saturation, light), opacity in zip(fragment.convert("HSV").get_flattened_data(), alpha.get_flattened_data()):
+        if opacity < 220 or saturation < 80 or light < 100:
+            continue
+        if hue < 14 or hue >= 232:
+            theme = "red"
+        elif hue < 56:
+            theme = "sand"
+        elif hue < 129:
+            theme = "green"
+        elif hue < 182:
+            theme = "blue"
+        else:
+            theme = "purple"
+        tones[theme] += saturation
+    return tones.most_common(1)[0][0] if tones else "sand"
+
+
+@lru_cache(maxsize=4)
+def _background(theme, hero):
+    palette = PALETTES[theme]
     canvas = Image.new("RGB", (WIDTH, HEIGHT))
     draw = ImageDraw.Draw(canvas)
-    top, bottom = ((59, 46, 193), (12, 52, 123)) if hero else ((15, 93, 173), (20, 54, 139))
+    top, bottom = ImageColor.getrgb(palette.top), ImageColor.getrgb(palette.bottom)
     for y in range(HEIGHT):
         t = y / (HEIGHT - 1)
         draw.line((0, y, WIDTH, y), fill=tuple(round(a + (b - a) * t) for a, b in zip(top, bottom)))
     if hero:
         glow = Image.new("L", (WIDTH, HEIGHT))
         ImageDraw.Draw(glow).ellipse((-780, 235, 560, 1710), fill=242)
-        canvas.paste("#00b5d4", (0, 0, WIDTH, HEIGHT), glow.filter(ImageFilter.GaussianBlur(190)))
+        canvas.paste(palette.glow, (0, 0, WIDTH, HEIGHT), glow.filter(ImageFilter.GaussianBlur(190)))
     return canvas
 
 
-def _hero(canvas, draw, layout, card, path_for):
+def _hero(canvas, draw, layout, card, path_for, palette):
     book = next((item for item in layout.books if item.version_id == card.version_id), None)
     if layout.kicker:
-        draw.rounded_rectangle((287, 72, 793, 148), radius=38, fill="#a6e5f9")
-        _write(draw, layout.kicker, (303, 92), 474, 48, 37, True, "#143f73", center=True)
-    _write(draw, card.title, (56, 208), 968, 290, 111, True, "#fff1b4", center=True)
-    _write(draw, card.text, (85, 523), 910, 96, 34, True, "white", center=True)
+        draw.rounded_rectangle((287, 72, 793, 148), radius=38, fill=palette.pill)
+        _write(draw, layout.kicker, (303, 92), 474, 48, 37, True, palette.ink, center=True)
+    _write(draw, card.title, (56, 208), 968, 290, 111, True, palette.headline, center=True)
+    _write(draw, card.text, (85, 523), 910, 96, 34, True, palette.text, center=True)
     photo = _fragment(path_for(card.version_id), card.crop, cutout=bool(book and book.cutout))
     if photo.mode == "RGBA":
         _paste(canvas, photo, (146, 630, 788, 870))
@@ -163,25 +211,25 @@ def _comparison(canvas, draw, layout, path_for):
                    20 if compact else 26, False, ink, center=True, minimum=12)
 
 
-def _interior(canvas, draw, layout, card, path_for):
+def _interior(canvas, draw, layout, card, path_for, palette):
     if layout.series_title == "필 국어 어휘" and any(book.cutout for book in layout.books):
-        _write(draw, "필", (221, 69), 168, 193, 162, True, "#a1dfff")
-        _write(draw, layout.kicker, (386, 87), 460, 47, 35, False, "#b4defb")
-        _write(draw, "국어어휘", (381, 140), 482, 136, 112, True, "white")
+        _write(draw, "필", (221, 69), 168, 193, 162, True, palette.accent)
+        _write(draw, layout.kicker, (386, 87), 460, 47, 35, False, palette.accent)
+        _write(draw, "국어어휘", (381, 140), 482, 136, 112, True, palette.text)
     else:
-        _write(draw, layout.kicker, (75, 84), 930, 55, 30, False, "#a8ddff", center=True)
+        _write(draw, layout.kicker, (75, 84), 930, 55, 30, False, palette.accent, center=True)
         _write(draw, layout.series_title or (layout.books[0].title if layout.books else card.title),
-               (60, 141), 960, 140, 104, True, "white", center=True)
+               (60, 141), 960, 140, 104, True, palette.text, center=True)
     roles = [role for role in TABS if any(item.role == role for item in layout.cards)]
     width = 924 // len(roles)
     for position, role in enumerate(roles):
         x = 78 + position * width
         active = role == card.role
         y = 307 if active else 332
-        draw.rounded_rectangle((x, y, x + width - 3, 469), 30, fill=PAPER if active else "#073874")
+        draw.rounded_rectangle((x, y, x + width - 3, 469), 30, fill=palette.paper if active else palette.tab)
         _write(draw, TABS[role], (x + 11, y + 19), width - 24, 88, 32, active,
-               BLUE if active else "#eef8ff", center=True)
-    draw.rounded_rectangle((78, 441, 1002, 1220), 34, fill=PAPER)
+               palette.ink if active else palette.text, center=True)
+    draw.rounded_rectangle((78, 441, 1002, 1220), 34, fill=palette.paper)
     _write(draw, card.title, (105, 472), 870, 67, 50, True, center=True)
     _write(draw, card.text, (118, 542 if card.role != "comparison" else 530), 844,
            75 if card.role != "comparison" else 53, 32, center=True)
@@ -208,17 +256,19 @@ def _interior(canvas, draw, layout, card, path_for):
                 _paste(canvas, fragment.crop((0, split, fragment.width, fragment.height)), (553, 632, 410, 543))
             else:
                 _paste(canvas, fragment, (117, 632, 846, 543))
-    _write(draw, layout.publisher, (110, 1264), 860, 51, 33, True, "white", center=True)
+    _write(draw, layout.publisher, (110, 1264), 860, 51, 33, True, palette.text, center=True)
 
 
 def render_card(layout, index, path_for):
     card = layout.cards[index]
-    canvas = _background(card.role == "cover").copy()
+    theme = layout.suggested_background if layout.background == "auto" else layout.background
+    palette = PALETTES[theme]
+    canvas = _background(theme, card.role == "cover").copy()
     draw = ImageDraw.Draw(canvas)
     if card.role == "cover":
-        _hero(canvas, draw, layout, card, path_for)
+        _hero(canvas, draw, layout, card, path_for, palette)
     else:
-        _interior(canvas, draw, layout, card, path_for)
+        _interior(canvas, draw, layout, card, path_for, palette)
     output = io.BytesIO()
     canvas.save(output, format="JPEG", quality=92, subsampling=0, optimize=True)
     return output.getvalue()

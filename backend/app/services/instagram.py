@@ -13,12 +13,13 @@ from app.db.documents import Conflict, Documents
 from app.services.channels import INSTAGRAM, INSTAGRAM_COPY, instagram_hashtags
 from app.services.drafts import Drafts
 from app.services.facts import active_evidence
-from app.services.instagram_render import render_card
+from app.services.instagram_render import render_card, suggest_background
 from app.services.press_requests import garbled_text
 from app.services.review_handoff import zip_outputs
 from app.services.search import SOURCE_ROWS, evidence_hit
 
 Role = Literal["cover", "comparison", "example", "supplement"]
+Background = Literal["blue", "purple", "red", "green", "sand"]
 ROLES = {"cover": "교재 소개", "comparison": "교재 비교", "example": "본문 미리보기", "supplement": "워크북·부록"}
 ANCHORS = {"cover": r"교재소개|표지", "comparison": r"교재구성|라인업|비교",
            "example": r"본문|미리보기|학습예시|필수사고도구어|주제별어휘", "supplement": r"워크북|미니북|별책|부록"}
@@ -79,6 +80,8 @@ class Layout(BaseModel):
     series_title: str = Field(default="", max_length=54)
     kicker: str = Field(default="", max_length=40)
     publisher: str = Field(default="", max_length=30)
+    background: Background | Literal["auto"] = "auto"
+    suggested_background: Background = "sand"
 
 
 def crop_from_box(box) -> Crop:
@@ -333,7 +336,9 @@ class Instagram:
         fields = revision["fields"]
         if not fields["layout"]:
             return None
-        layout = Layout.model_validate_json(fields["layout"])
+        settings = json.loads(fields["layout"])
+        settings.setdefault("background", "blue")
+        layout = Layout.model_validate(settings)
         layout.caption = fields["caption"]
         layout.hashtags = fields["hashtags"]
         for index, card in enumerate(layout.cards, 1):
@@ -347,6 +352,15 @@ class Instagram:
         if not path.is_file():
             raise Conflict("원본 이미지를 찾을 수 없습니다. 사용할 이미지를 다시 올려 주세요.")
         return path
+
+    def _background_from_cover(self, layout, sources):
+        cover = next((card for card in layout.cards if card.role == "cover"), None)
+        material = cover or (layout.books[0] if layout.books else layout.cards[0])
+        cutout = any(book.cutout for book in layout.books if book.version_id == material.version_id)
+        try:
+            return suggest_background(self._path(sources[material.version_id]), material.crop, cutout=cutout)
+        except Conflict:
+            return "sand"
 
     def inventory(self, campaign_id):
         with connection(self.database) as db:
@@ -389,6 +403,7 @@ class Instagram:
             image_ids = {item["id"] for item in selected}
             initial, evidence = _suggestion(selected, [row for row in all_evidence
                                                        if row["version_id"] in image_ids or row["version_id"] not in sources])
+            initial.suggested_background = self._background_from_cover(initial, sources)
             suggestion_id = sha256(initial.model_dump_json().encode()).hexdigest()
         saved = self._saved(db, self._draft(db, campaign_id))
         stale = self._checklist(db, campaign_id, saved, sources, export=False)
@@ -441,6 +456,7 @@ class Instagram:
             issues = self._checklist(db, campaign_id, {"layout": layout, "source_ids": source_ids}, sources, export=False)
             if issues:
                 raise Conflict(" ".join(issues))
+            layout.suggested_background = self._background_from_cover(layout, sources)
             fields = dict.fromkeys(INSTAGRAM_COPY, "")
             fields.update(layout=json.dumps(layout.model_dump(exclude={"caption", "hashtags"}), ensure_ascii=False),
                           caption=layout.caption, hashtags=layout.hashtags)
