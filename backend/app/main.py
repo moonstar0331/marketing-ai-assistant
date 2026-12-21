@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.api.ads import ads_router
+from app.api.agent import agent_router
 from app.api.campaign_workflow import campaign_workflow_router
 from app.api.campaigns import build_router
 from app.api.editorial import editorial_router
@@ -25,6 +26,7 @@ from app.db.trash import Trash
 from app.db.workspace import Workspace
 from app.ingestion.formats import MAX_REQUEST_BYTES
 from app.services.ads import MAX_AD_FILE_BYTES, Ads
+from app.services.agent import Agent
 from app.services.campaign_workflow import CampaignWorkflow
 from app.services.chatgpt_signin import CALLBACK_PATH
 from app.services.drafts import Drafts
@@ -57,6 +59,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
     external = ExternalPolicy(workspace.database, OpenAI(settings, openai_transport))
     generation = Generation(workspace.database, facts, drafts, settings.generation_model, generator or ollama.generate, external)
     gpt_workspace = GPTWorkspace(workspace.database, external, drafts)
+    campaign_workflow = CampaignWorkflow(generation, drafts)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -180,7 +183,8 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
     app.include_router(build_router(catalog, documents, search, writable_session))
     app.include_router(editorial_router(catalog, documents, facts, drafts, generation, ads, writable_session))
     app.include_router(followthrough_router(drafts, writable_session))
-    app.include_router(campaign_workflow_router(CampaignWorkflow(generation, drafts), writable_session))
+    app.include_router(campaign_workflow_router(campaign_workflow, writable_session))
+    app.include_router(agent_router(Agent(documents, campaign_workflow), writable_session))
     app.include_router(external_router(external, writable_session))
     app.include_router(gpt_workspace_router(gpt_workspace, writable_session))
     app.include_router(ads_router(catalog, ads, writable_session))

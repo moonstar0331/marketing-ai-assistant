@@ -37,12 +37,14 @@ class Documents:
             if path.is_file():
                 path.unlink(missing_ok=True)
 
-    def list(self, campaign_id: str) -> list[dict]:
-        with connection(self.database) as db:
-            rows = db.execute(
-                ACTIVE_VERSIONS + " AND d.campaign_id = ? ORDER BY d.created_at DESC, v.version DESC", (campaign_id,),
-            ).fetchall()
-            versions = [self._version_summary(db, row) for row in rows]
+    def list(self, campaign_id: str, db: Connection | None = None) -> list[dict]:
+        if db is None:
+            with connection(self.database) as reader:
+                return self.list(campaign_id, reader)
+        rows = db.execute(
+            ACTIVE_VERSIONS + " AND d.campaign_id = ? ORDER BY d.created_at DESC, v.version DESC", (campaign_id,),
+        ).fetchall()
+        versions = [self._version_summary(db, row) for row in rows]
         documents = {}
         for version in versions:
             doc_id = version["document_id"]

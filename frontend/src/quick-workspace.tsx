@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { campaignApi, errorMessage, quickLink, type Campaign, type RequestApi } from './api';
+import { AgentPlanPanel } from './agent-panel';
 import { CampaignProposals } from './campaign-workflow';
 import { acceptedDocuments, documentUploadHint, DocumentsPanel, type ImportOutcome } from './documents';
 import { DraftsPanel } from './drafts-panel';
@@ -13,6 +14,7 @@ const tools = {
   summary: '문서 요약·핵심 단어',
   facts: '교재 정보 확인',
   launch: '출간 홍보 묶음',
+  agent: 'AI 작업 계획',
   press_request: '보도자료 요청서',
   press: '보도자료',
   banner15: '배너 15자',
@@ -103,10 +105,11 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
     </ul>}
     {work ? <>
       <DocumentsPanel campaignId={work.id} request={request} quickTool={tool} onDocumentChange={setDocumentRevision} />
+      {tool === 'agent' && <AgentPlanPanel key={work.id} workId={work.id} request={request} documentRevision={documentRevision} />}
       {tool === 'facts' && <FactsPanel campaignId={work.id} request={request} quickTool={tool}
         documentRevision={documentRevision} onLaunch={() => chooseTool('launch')} />}
       {tool === 'edit' && <DraftsPanel campaignId={work.id} request={request} quick />}
-      {tool !== 'summary' && tool !== 'facts' && tool !== 'edit' && <CampaignProposals key={tool} campaignId={work.id} request={request} quickTool={tool}
+      {tool !== 'summary' && tool !== 'facts' && tool !== 'edit' && tool !== 'agent' && <CampaignProposals key={tool} campaignId={work.id} request={request} quickTool={tool}
         documentRevision={documentRevision} />}
       {tool === 'launch' && <PromoteQuick work={work} request={request} />}
     </> : workId ? (error ? <a href={quickLink()}>빠른 작업 목록으로 돌아가기</a>

@@ -67,35 +67,39 @@ class CampaignWorkflow:
     def overview(self, campaign_id):
         with connection(self.database) as db:
             campaign = self._campaign(db, campaign_id)
-            by_document = defaultdict(list)
-            for source in self._sources(db, campaign_id):
+            return {**self.material_overview(db, campaign_id), "external": self.generation.external.settings(db),
+                    "is_demo": bool(campaign["is_demo"])}
+
+    def material_overview(self, db, campaign_id, excluded=()):
+        by_document = defaultdict(list)
+        for source in self._sources(db, campaign_id):
+            if source["revision_id"] not in excluded:
                 by_document[source["version_id"]].append(source)
-            documents = []
-            seen = []
-            for sources in by_document.values():
-                by_id = {item["revision_id"]: item for item in sources}
-                recommended = recommended_press_sources(sources)
-                ranked = [by_id[key] for key in recommended]
-                if len(ranked) < 3:
-                    candidates = (item for item in sources if not item["needs_review"] and not item["garbled"]
-                                  and not EXERCISE.search(item["text"][:240])
-                                  and item["revision_id"] not in recommended)
-                    ranked.extend(islice(candidates, 12))
-                merged = {}
-                for item in ranked or sources[:3]:
-                    merged.setdefault(compact(item["text"], 260), item)
-                highlights = [dict(item, text=text) for text, item in list(merged.items())[:3]]
-                seen.append(highlights)
-                documents.append({"version_id": sources[0]["version_id"], "title": sources[0]["document_title"],
-                                  "count": len(sources), "highlights": highlights, "keywords": _key_terms(highlights, 8)})
-            candidates = [item for group in zip_longest(*seen) for item in group if item and not item["needs_review"] and not item["garbled"]]
-            by_id = {item["revision_id"]: item for sources in by_document.values() for item in sources}
-            press_sources = [dict(by_id[key], text=compact(by_id[key]["text"], 260))
-                             for key in detailed_press_sources(list(by_id.values()))]
-            return {"documents": documents, "keywords": _key_terms(candidates, 12), "source_limit": GUIDED_SOURCE_LIMIT,
-                    "suggested_source_ids": [item["revision_id"] for item in candidates[:GUIDED_SOURCE_LIMIT]],
-                    "press_sources": press_sources, "press_source_limit": PRESS_SOURCE_LIMIT,
-                    "external": self.generation.external.settings(db), "is_demo": bool(campaign["is_demo"])}
+        documents = []
+        seen = []
+        for sources in by_document.values():
+            by_id = {item["revision_id"]: item for item in sources}
+            recommended = recommended_press_sources(sources)
+            ranked = [by_id[key] for key in recommended]
+            if len(ranked) < 3:
+                candidates = (item for item in sources if not item["needs_review"] and not item["garbled"]
+                              and not EXERCISE.search(item["text"][:240]) and item["revision_id"] not in recommended)
+                ranked.extend(islice(candidates, 12))
+            merged = {}
+            for item in ranked or sources[:3]:
+                merged.setdefault(compact(item["text"], 260), item)
+            highlights = [dict(item, text=text) for text, item in list(merged.items())[:3]]
+            seen.append(highlights)
+            documents.append({"version_id": sources[0]["version_id"], "title": sources[0]["document_title"],
+                              "count": len(sources), "highlights": highlights, "keywords": _key_terms(highlights, 8)})
+        candidates = [item for group in zip_longest(*seen) for item in group
+                      if item and not item["needs_review"] and not item["garbled"]]
+        by_id = {item["revision_id"]: item for sources in by_document.values() for item in sources}
+        press_sources = [dict(by_id[key], text=compact(by_id[key]["text"], 260))
+                         for key in detailed_press_sources(list(by_id.values()))]
+        return {"documents": documents, "keywords": _key_terms(candidates, 12), "source_limit": GUIDED_SOURCE_LIMIT,
+                "suggested_source_ids": [item["revision_id"] for item in candidates[:GUIDED_SOURCE_LIMIT]],
+                "press_sources": press_sources, "press_source_limit": PRESS_SOURCE_LIMIT}
 
     @staticmethod
     def _linked_draft(db, campaign_id, channel):
@@ -126,11 +130,10 @@ class CampaignWorkflow:
                               "revision_id": draft["current_revision_id"] if draft else None})
             return items
 
-    def launch_context(self, campaign_id):
-        with connection(self.database) as db:
-            return self._launch_context(db, campaign_id)
-
-    def _launch_context(self, db, campaign_id):
+    def launch_context(self, campaign_id, db=None):
+        if db is None:
+            with connection(self.database) as reader:
+                return self.launch_context(campaign_id, reader)
         if not self._campaign(db, campaign_id)["quick"]:
             raise KeyError(campaign_id)
         payload = self.generation.facts.inspect(campaign_id, db)
@@ -142,7 +145,7 @@ class CampaignWorkflow:
                 "identity_unresolved": any(row["selection_required"] for row in facts if row["field"] in IDENTITY_FIELDS)}
 
     def _package_sources(self, db, campaign_id, source_ids):
-        launch = self._launch_context(db, campaign_id)
+        launch = self.launch_context(campaign_id, db)
         confirmed = [row["confirmed"] for row in launch["facts"] if row["confirmed"]]
         if launch["identity_unresolved"] or not confirmed:
             raise Conflict("교재 정보에서 이번 작업의 교재명·판본과 사용할 사실을 먼저 확인해 주세요.")
@@ -264,7 +267,7 @@ class CampaignWorkflow:
             if handoff:
                 if PRESS_REQUEST not in channels:
                     raise Conflict("전달용 묶음에 넣을 보도자료 요청서를 선택해 주세요.")
-                launch = self._launch_context(db, campaign_id)
+                launch = self.launch_context(campaign_id, db)
                 files["검토 전달 목록.txt"] = handoff_checklist(files, details, launch["facts"], questions)
         return zip_outputs(files)
 
