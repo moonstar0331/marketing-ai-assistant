@@ -17,9 +17,10 @@ from app.services.channels import (BANNER_CHANNELS, CHANNELS, PRESS_COPY_FIELDS,
                                    allowed_numbers, format_number, numeric_claims, validate_fields)
 from app.services.drafts import Drafts
 from app.services.external_policy import ExternalPolicy, text_digest
-from app.services.facts import Facts, active_evidence, agent_review_blocker
+from app.services.facts import Facts, active_evidence
 from app.services.followups import compact, followup_questions
 from app.services.openai_api import OpenAIRequestError
+from app.services.review_handoff import agent_context_issue
 from app.services.press_requests import (PRESS_BODY_MIN, PRESS_BODY_PARAGRAPHS, PRESS_FORMAT_GUIDE, PRESS_SAMPLE_GUIDE,
                                          detailed_press_sources, press_body_size, press_evidence_size,
                                          recommended_press_sources, request_length_notes, unsupported_quote)
@@ -442,8 +443,8 @@ class Generation:
         if context.get("agent_workflow"):
             launch = self.facts.launch_context(campaign_id, db)
             facts = {item["confirmed"]["id"] for item in launch["facts"] if item["confirmed"]}
-            if selected != facts or cited.intersection(launch["excluded_source_ids"]) or agent_review_blocker(launch):
-                raise Conflict("작업 계획의 확정 사실 또는 원문이 바뀌었습니다. 계획과 제안 입력을 다시 확인해 주세요.")
+            if issue := agent_context_issue(context, launch, sources):
+                raise Conflict(issue)
         else:
             facts = {item["confirmed"]["id"] for item in self.facts.table(campaign_id, db) if item["confirmed"]}
         for turn in context.get("conversation", []):

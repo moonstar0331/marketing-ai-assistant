@@ -60,6 +60,10 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
     const query = new URLSearchParams(window.location.search);
     query.set('tool', id);
     if (id !== 'agent') query.delete('run');
+    if (id !== 'facts') {
+      query.delete('followup');
+      query.delete('suggestion');
+    }
     if (id !== 'edit') {
       query.delete('draft');
       query.delete('revision');

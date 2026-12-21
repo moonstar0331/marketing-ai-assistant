@@ -107,7 +107,7 @@ export function AgentPlanPanel({ workId, request, documentRevision }: {
       </li>)}</ul>
     </section>}
     {runId ? <CampaignProposals key={runId} campaignId={workId} request={request} quickTool="agent"
-      agentRunId={runId} onAgentRun={showRun} />
+      documentRevision={documentRevision} agentRunId={runId} onAgentRun={showRun} />
       : result && result.documentRevision !== documentRevision ? <p role="status">자료 상태가 바뀌었습니다. 계획을 다시 확인해 주세요.</p>
       : plan && <div className="spaced-section">
         <p role="status">{plan.message}</p>

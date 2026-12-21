@@ -23,6 +23,8 @@ type Proposal = {
   channel: string; label: string; fields: Record<string, string>;
   run: GenerationRun | null; previous: GenerationRun | null; revision_id: number | null;
   attempt?: number; local_retried?: boolean;
+  delivery?: { id: string; variants: { index: number | null; issue: string }[];
+    edited: { revision_id: number; version: number; fields: Record<string, string>; issue: string } | null } | null;
 };
 export type AgentRunSummary = {
   id: string; goal: string; created_at: string; outputs: string[];
@@ -141,7 +143,8 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
   }, [readOverview, refresh]);
   useEffect(() => {
     if (documentRevision && !agent) void readOverview().catch(error => setError(errorMessage(error)));
-  }, [agent, documentRevision, readOverview]);
+    if (documentRevision && runPath) void refresh().catch(error => setError(errorMessage(error)));
+  }, [agent, documentRevision, readOverview, refresh, runPath]);
 
   const visibleItems = quickSingle ? items.filter(item => item.channel === quickTool) : items;
   const writing = visibleItems.some(item => item.run?.status === 'queued' || item.run?.status === 'running');
@@ -195,7 +198,13 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
   const quickLocal = quickSingle && provider === 'local';
   const availableDownloads = visibleItems.map(item => item.run?.status === 'succeeded' ? item.run : item.previous)
     .filter(run => packageResult(run, launch?.facts ?? []));
-  const selections = Object.values(downloads).filter(choice => availableDownloads.some(run => run?.id === choice.id));
+  const selections = Object.values(downloads).filter(choice => {
+    if (!agent) return availableDownloads.some(run => run?.id === choice.id);
+    const delivery = visibleItems.find(item => item.channel === choice.channel)?.delivery;
+    if (delivery?.id !== choice.id) return false;
+    return choice.revision_id ? delivery.edited?.revision_id === choice.revision_id && !delivery.edited.issue
+      : delivery.variants.some(variant => variant.index === (choice.variant_index ?? null) && !variant.issue);
+  });
 
   function selectDownload(channel: string, choice?: LaunchSelection) {
     setDownloads(current => {
@@ -397,7 +406,7 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
     <div className={quickSingle ? 'quick-proposal' : 'campaign-proposal-grid'}>{visibleItems.filter(item => !quickTool || item.run || agent).map(item => <ProposalCard
       key={item.channel} item={item} busy={busy} quickTool={quickTool}
       downloadChoice={downloads[item.channel]}
-      chooseDownload={launchPackage && availableDownloads.some(run => run?.context.channel === item.channel)
+      chooseDownload={(agent ? Boolean(item.delivery) : launchPackage && availableDownloads.some(run => run?.context.channel === item.channel))
         ? choice => selectDownload(item.channel, choice) : undefined}
       campaignId={campaignId} sendFeedback={!agent || (agentExecution?.status !== 'cancelled' && item.run?.status === 'succeeded')
         ? (run, text, variantIndex) => feedback(item, run, text, variantIndex) : undefined}
@@ -416,8 +425,9 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
       })} cancel={run => act(async () => {
         await request(`${campaign}/generation/${run.id}/cancel`, { method: 'POST' }); await refresh();
       })} />)}</div>
-    {launchPackage && !agent && !!availableDownloads.length && <LaunchExport path={path} request={request} selections={selections}
-      includesRequest={availableDownloads.some(run => run?.context.channel === 'press_request')}
+    {(agent ? Boolean(runPath && visibleItems.some(item => item.delivery)) : launchPackage && !!availableDownloads.length) &&
+      <LaunchExport path={path} handoffEndpoint={runPath ? `${runPath}/handoff` : undefined} request={request} selections={selections}
+      includesRequest={agent ? selections.some(item => item.channel === 'press_request') : availableDownloads.some(run => run?.context.channel === 'press_request')}
       onRemove={id => {
         const channel = Object.keys(downloads).find(key => downloads[key].id === id);
         if (channel) selectDownload(channel);
@@ -440,6 +450,11 @@ function ProposalCard({ item, campaignId, busy, quickTool, sendFeedback, retry, 
   const appliedVariant = result?.result?.applied_variant_index;
   const selected = variantChoice && variantChoice.runId === result?.id ? variantChoice.index : appliedVariant ?? 0;
   const citations = variants?.[selected]?.citations ?? result?.result?.citations ?? [];
+  const resultFields: Record<string, string | undefined> | undefined = variants ? { copy: variants[selected]?.copy } : result?.result?.fields;
+  const oldFields = result?.context.revision_feedback?.fields;
+  const changedFields = Object.entries(oldFields ?? {}).filter(([key, value]) => resultFields?.[key] !== undefined && resultFields[key] !== value);
+  const reviewIssue = item.delivery?.variants.find(variant => variant.index === (variants ? selected : null))?.issue;
+  const edited = item.delivery?.edited;
   useEffect(() => { setNotes(''); setCopyStatus(''); }, [result?.id]);
   const run = item.run;
   const working = !!run && ['preview', 'running', 'queued'].includes(run.status);
@@ -472,14 +487,29 @@ function ProposalCard({ item, campaignId, busy, quickTool, sendFeedback, retry, 
             rel={quickTool === 'agent' ? 'noreferrer' : undefined}>{source.filename} · {sourceLabel(source.locator)}</a></li>)}</ul>
         {result.result.questions.map(question => <p key={question}>{question}</p>)}
       </details>
-      {chooseDownload && <label className="check">
-        <input type="checkbox" checked={downloadChoice?.id === result.id && downloadChoice?.variant_index === (variants ? selected : undefined)}
+      {reviewIssue && <p role="status">검토 필요 · {reviewIssue}</p>}
+      {chooseDownload && !reviewIssue && <label className="check">
+        <input type="checkbox" checked={downloadChoice?.id === result.id && !downloadChoice.revision_id
+          && downloadChoice.variant_index === (variants ? selected : undefined)}
           onChange={event => chooseDownload(event.target.checked ? {
             id: result.id, label: item.label, channel: item.channel, variant_index: variants ? selected : undefined,
             copy: variants?.[selected]?.copy ?? result.result?.fields?.copy,
           } : undefined)} />
         {variants ? `${selected + 1}번 후보를 내려받기 목록에 추가` : '이 결과를 내려받기 목록에 추가'}
       </label>}
+      {edited && <details>
+        <summary>검토 완료 편집본 · {edited.version}차</summary>
+        {Object.entries(edited.fields).filter(([, text]) => text).map(([key, text]) => <div className="proposal-field" key={key}>
+          <strong>{item.fields[key]}</strong><p className="preserve">{text}</p>
+        </div>)}
+        {edited.issue ? <p role="status">검토 필요 · {edited.issue}</p> : chooseDownload && <label className="check">
+          <input type="checkbox" checked={downloadChoice?.id === result.id && downloadChoice.revision_id === edited.revision_id}
+            onChange={event => chooseDownload(event.target.checked ? {
+              id: result.id, label: item.label, channel: item.channel, revision_id: edited.revision_id,
+              copy: edited.fields.copy, requestDetails: item.channel === 'press_request' ? edited.fields : undefined,
+            } : undefined)} />검토 완료 편집본을 내려받기 목록에 추가
+        </label>}
+      </details>}
       {quickTool === 'launch' && !chooseDownload && !result.applied_revision_id &&
         <p className="subtle"><a href={`${quickLink(campaignId, new URLSearchParams({ tool: 'facts' }))}#fact-changes`}>자료 변경 검토</a>
           {' · 현재 확정 사실에 맞춰 다시 제안하면 묶음으로 내려받을 수 있습니다.'}</p>}
@@ -495,7 +525,7 @@ function ProposalCard({ item, campaignId, busy, quickTool, sendFeedback, retry, 
           void navigator.clipboard.writeText(text).then(() => setCopyStatus('복사했습니다.'))
             .catch(() => setCopyStatus('복사하지 못했습니다. 화면의 문구를 선택해 복사해 주세요.'));
         }}>결과 복사</button>
-        {quickTool !== 'launch' && ['press_request', 'press'].includes(item.channel) && <button type="button" disabled={busy}
+        {quickTool !== 'launch' && quickTool !== 'agent' && ['press_request', 'press'].includes(item.channel) && <button type="button" disabled={busy}
           onClick={() => void download(result)}>Word 초안 다운로드</button>}
         <span role="status">{copyStatus}</span>
       </div> : <div className="actions">
@@ -505,6 +535,22 @@ function ProposalCard({ item, campaignId, busy, quickTool, sendFeedback, retry, 
           : <span>편집본이 바뀌었습니다. 다시 제안받아 적용하세요.</span>}
         {editLink && <a href={editLink}>편집·검토·내보내기</a>}
       </div>}
+      {quickTool === 'agent' && !!changedFields.length && <details>
+        <summary>피드백 전후 비교</summary>
+        {changedFields.map(([key, prior]) => <div key={key} className="proposal-field">
+          <strong>{item.fields[key]}</strong>
+          <p className="preserve">수정 전 · {prior}</p>
+          <p className="preserve">수정 후 · {resultFields?.[key]}</p>
+        </div>)}
+      </details>}
+      {quickTool === 'agent' && !!result.followup_questions.length && <details>
+        <summary>추천 후속 질문</summary>
+        <ul>{result.followup_questions.map((question, index) => <li key={question}>
+          <a target="_blank" rel="noreferrer" href={`${quickLink(campaignId, new URLSearchParams({
+            tool: 'facts', followup: result.id, suggestion: String(index),
+          }))}#follow-up-title`}>{question}</a>
+        </li>)}</ul>
+      </details>}
       {sendFeedback && result.provider !== 'demo' && <form className="form-stack" onSubmit={event => {
         event.preventDefault();
         void sendFeedback(result, notes, variants ? selected : undefined);

@@ -1,10 +1,10 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.api.campaign_workflow import Identifier, StartBundle
+from app.api.campaign_workflow import Identifier, LaunchChoice, LaunchDetails, StartBundle
 from app.services.agent import Agent, Output, Provider
 from app.services.press_requests import PRESS_SOURCE_LIMIT
 
@@ -36,6 +36,17 @@ class RetryRequest(BaseModel):
     request_id: Identifier
     feedback: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] | None = None
     variant_index: int | None = Field(default=None, ge=0)
+
+
+class HandoffChoice(LaunchChoice):
+    revision_id: int | None = Field(default=None, gt=0)
+
+
+class HandoffRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    choices: list[HandoffChoice] = Field(min_length=1, max_length=3)
+    details: LaunchDetails = Field(default_factory=LaunchDetails)
+    review_confirmed: bool = False
 
 
 def agent_router(agent: Agent, access, local_status):
@@ -76,5 +87,10 @@ def agent_router(agent: Agent, access, local_status):
     @router.post("/runs/{run_id}/cancel")
     def cancel(campaign_id: str, run_id: Identifier):
         return agent.cancel(campaign_id, run_id)
+
+    @router.post("/runs/{run_id}/handoff")
+    def handoff(campaign_id: str, run_id: Identifier, request: HandoffRequest):
+        content = agent.handoff(campaign_id, run_id, request.choices, request.details.model_dump(), request.review_confirmed)
+        return Response(content, media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="agent-handoff.zip"'})
 
     return router

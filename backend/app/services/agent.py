@@ -8,6 +8,7 @@ from app.db import agent_runs
 from app.db.catalog import now
 from app.db.database import connection, transaction
 from app.db.documents import Conflict, Documents
+from app.services.agent_delivery import AgentDelivery
 from app.services.campaign_workflow import CampaignWorkflow
 from app.services.channels import BANNER_CHANNELS, CHANNELS, PRESS_REQUEST
 from app.services.external_policy import text_digest
@@ -221,7 +222,7 @@ class Agent:
         return {"id": row["id"], "goal": row["goal"], "created_at": row["created_at"], "status": status,
                 "outputs": [channel for channel in OUTPUTS if any(step["channel"] == channel for step in steps)]}
 
-    def _run_detail(self, db, row):
+    def _run_detail(self, db, row, delivery=None):
         steps = agent_runs.latest_steps(db, row["id"])
         campaign_id = row["campaign_id"]
         proposals = []
@@ -236,9 +237,13 @@ class Agent:
                                    (row["id"], channel)).fetchone()
                 if prior:
                     previous = self.workflow.generation.row(db, campaign_id, prior["id"])
+            result = run if run and run["status"] == "succeeded" else previous
+            if result and delivery is None:
+                delivery = AgentDelivery(self.workflow, db, campaign_id)
             proposals.append({"channel": channel, "label": CHANNELS[channel].name, "fields": CHANNELS[channel].fields,
                               "run": run, "previous": previous, "revision_id": step["current_revision_id"] if run else None,
-                              "attempt": step["attempt"], "local_retried": step["local_retried_at"] is not None})
+                              "attempt": step["attempt"], "local_retried": step["local_retried_at"] is not None,
+                              "delivery": delivery.describe(result) if result else None})
         return {**self._run_summary(row, steps), "proposals": proposals}
 
     def runs(self, campaign_id):
@@ -254,6 +259,17 @@ class Agent:
             db.execute("BEGIN")
             self._require_quick(db, campaign_id)
             return self._run_detail(db, agent_runs.get_run(db, campaign_id, run_id))
+
+    def handoff(self, campaign_id, run_id, choices, details, review_confirmed):
+        if not review_confirmed:
+            raise Conflict("내려받기 전에 선택한 요청서와 배너를 검토했다고 확인해 주세요.")
+        with connection(self.documents.database) as db:
+            db.execute("BEGIN")
+            self._require_quick(db, campaign_id)
+            row = agent_runs.get_run(db, campaign_id, run_id)
+            delivery = AgentDelivery(self.workflow, db, campaign_id)
+            execution = self._run_detail(db, row, delivery)
+            return delivery.archive(choices, execution["proposals"], details)
 
     def confirm(self, campaign_id, run_id, requests):
         with transaction(self.documents.database) as db:

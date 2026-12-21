@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import tempfile
 import time
@@ -9,8 +10,10 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import PropertyMock, patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 import httpx
+from docx import Document
 from fastapi.testclient import TestClient
 
 from app.api.sessions import Sessions
@@ -24,6 +27,7 @@ from app.main import create_app
 from app.services.ingestion import Ingestion
 from app.services.ollama import Ollama
 from app.services.openai_api import OpenAI
+from app.services.review_handoff import confirmed_claim_warning
 from test_external import KEY, ORIGIN, embed, extract_here
 
 
@@ -165,6 +169,13 @@ class AgentPlanTests(unittest.TestCase):
             {"id": item["run"]["id"], "confirmation": item["run"]["external_payload_digest"] if confirm else None}
             for item in execution["proposals"]
         ]}, code=code)
+
+    def handoff(self, execution, choices, *, details=None, reviewed=True, code=200):
+        response = self.client.post(self.execution_path(execution) + "/handoff", headers=self.headers, json={
+            "choices": choices, "details": details or {}, "review_confirmed": reviewed,
+        })
+        self.assertEqual(response.status_code, code, response.text if response.is_error else "")
+        return response
 
     def test_routes_goal_and_asks_when_outputs_are_unclear(self):
         for goal, expected in (
@@ -442,3 +453,118 @@ class AgentPlanTests(unittest.TestCase):
             self.assertEqual(state["proposals"][0]["attempt"], 1)
             self.assertTrue(state["proposals"][0]["local_retried"])
         self.assertEqual([model for model, _ in self.calls], ["local", "local"])
+
+    def test_quick_upload_to_agent_handoff_zip_uses_the_reviewed_banner_candidate(self):
+        uploaded = self.client.post("/api/quick", headers=self.headers, files={
+            "files": ("교재 서지.txt", "교재명: 실전 수학\n판본: 초판\n출간일: 2026-12-10\n교재 구성: 모의고사와 해설".encode()),
+        }).raise_for_status().json()
+        work_id = uploaded["work"]["id"]
+        self.path = f"/api/campaigns/{work_id}"
+        self.extract_documents()
+        book = self.confirm("book_title", "실전 수학")["confirmed"]
+        self.confirm("edition", "초판")
+        self.confirm("release", "2026-12-10")
+        self.call("/api/gpt/settings", {"enabled": True, "approved": True}, method="PUT")
+        for item in self.client.get(self.path + "/generation/options").json()["sources"]:
+            self.allow_external(item["revision_id"])
+        goal = "보도자료 요청서와 21자 배너"
+        self.assertEqual(self.plan(goal)["status"], "ready")
+        with self.client:
+            execution = self.create_execution({**self.execution_input(book["source"]["revision_id"], "openai"), "goal": goal})
+            self.approve_execution(execution)
+            press, banner = self.wait_for_runs([item["run"] for item in execution["proposals"]])
+        self.assertEqual({press["status"], banner["status"]}, {"succeeded"})
+        choices = [{"id": press["id"]}, {"id": banner["id"], "variant_index": 1}]
+        self.handoff(execution, choices, reviewed=False, code=409)
+        self.handoff(execution, [{"id": banner["id"]}], code=409)
+        details = {"department": "출판기획팀", "contact": "실무 담당자", "press_schedule": "2026-12-19 오전", "attachments": "교재 표지.jpg"}
+        before = self.snapshot()
+        archive = self.handoff(execution, choices, details=details)
+        self.assertEqual(archive.headers["content-type"], "application/zip")
+        with ZipFile(io.BytesIO(archive.content)) as package:
+            self.assertEqual(set(package.namelist()), {"보도자료 요청서.docx", "배너 21자.txt", "검토 전달 목록.txt"})
+            self.assertEqual(package.read("배너 21자.txt").decode("utf-8-sig").strip(), banner["result"]["variants"][1]["copy"])
+            word = Document(io.BytesIO(package.read("보도자료 요청서.docx")))
+            self.assertTrue(set(details.values()) <= {cell.text for row in word.tables[0].rows for cell in row.cells})
+            self.assertIn("교재 표지.jpg", package.read("검토 전달 목록.txt").decode("utf-8-sig"))
+        with ZipFile(io.BytesIO(self.handoff(execution, choices[1:]).content)) as package:
+            self.assertEqual(set(package.namelist()), {"배너 21자.txt", "검토 전달 목록.txt"})
+            self.assertNotIn("요청 부서", package.read("검토 전달 목록.txt").decode("utf-8-sig"))
+        self.assertEqual(self.snapshot(), before)
+        self.assertNotIn(work_id, {campaign["id"] for campaign in self.client.get("/api/campaigns").json()})
+        question = self.call(self.path + "/generation", {"purpose": "question", "provider": "openai",
+                             "question": press["followup_questions"][0], "previous_request_id": press["id"]}, code=201)
+        self.assertEqual(question["status"], "preview")
+        self.assertEqual(question["context"]["conversation"][0]["question"], press["context"]["question"])
+        self.assertEqual([model for model, _ in self.calls], ["openai", "openai"])
+
+    def test_handoff_exports_only_the_current_reviewed_edited_revision(self):
+        source, _ = self.prepare_generation()
+        with self.client:
+            execution = self.create_execution(self.execution_input(source, outputs=["press_request"]))
+            self.approve_execution(execution)
+            run = self.wait_for_runs([execution["proposals"][0]["run"]])[0]
+        applied = self.call(f"{self.path}/generation/{run['id']}/apply", {"expected_revision_id": run["base_revision_id"]})
+        draft_path = f"{self.path}/content/{applied['id']}"
+        revision = applied["revision"]
+        fields = {**revision["fields"], "title": "실전 수학 출간 안내 편집 완료", "department": "편집부",
+                  "contact": "교재 담당자", "attachments": "편집부 표지.png"}
+        edit = {"expected_revision_id": revision["id"], "fields": fields, "rules": revision["rules"], "citations": revision["citations"]}
+        latest = self.call(draft_path, edit, method="PUT")["revision"]["id"]
+        choice = [{"id": run["id"], "revision_id": latest}]
+        self.handoff(execution, choice, code=409)
+        self.call(draft_path + "/review", {"expected_revision_id": latest, "state": "reviewed"})
+        form = {key: fields[key] for key in ("department", "contact", "attachments")}
+        with ZipFile(io.BytesIO(self.handoff(execution, choice, details=form).content)) as package:
+            word = Document(io.BytesIO(package.read("보도자료 요청서.docx")))
+            self.assertTrue(any(fields["title"] in paragraph.text for paragraph in word.paragraphs))
+            self.assertIn("편집부 표지.png", package.read("검토 전달 목록.txt").decode("utf-8-sig"))
+        with ZipFile(io.BytesIO(self.handoff(execution, choice, details={**form, "attachments": ""}).content)) as package:
+            self.assertNotIn("편집부 표지.png", package.read("검토 전달 목록.txt").decode("utf-8-sig"))
+        self.call(draft_path, {**edit, "expected_revision_id": latest, "fields": {**fields, "title": "실전 수학 다시 편집"}}, method="PUT")
+        self.handoff(execution, choice, code=409)
+
+    def test_handoff_blocks_replaced_supplemental_source_and_unconfirmed_item_count(self):
+        source, _ = self.prepare_generation()
+        supplemental = self.add_text("구성 안내", "문항 수: 120문항\n해설을 참고해 놓친 문항의 풀이를 확인합니다.")
+        self.extract_documents()
+        self.call(f"{self.path}/versions/{supplemental['id']}", {"approved": True}, method="PATCH")
+        extra_id = next(item["revision_id"] for item in self.client.get(self.path + "/generation/options").json()["sources"]
+                        if item["version_id"] == supplemental["id"])
+        reply = self.reply
+
+        def mention_count(schema):
+            result = reply(schema)
+            result["fields"]["body"] += " 교재에는 120문항을 수록했습니다."
+            result["citations"] = schema["properties"]["citations"]["items"]["enum"]
+            return result
+
+        inputs = self.execution_input(source, outputs=["press_request"])
+        inputs["source_ids"].append(extra_id)
+        with patch.object(self, "reply", mention_count), self.client:
+            execution = self.create_execution(inputs)
+            self.approve_execution(execution)
+            run = self.wait_for_runs([execution["proposals"][0]["run"]])[0]
+        self.assertEqual(run["status"], "succeeded", run["error"])
+        self.assertIn("문항 수", self.handoff(execution, [{"id": run["id"]}], code=409).json()["detail"])
+
+        with self.client:
+            clean = self.create_execution({**inputs, "request_key": str(uuid4())})
+            self.approve_execution(clean)
+            run = self.wait_for_runs([clean["proposals"][0]["run"]])[0]
+        self.handoff(clean, [{"id": run["id"]}])
+        updated = self.add_text("구성 변경", "해설에서 틀린 이유를 확인합니다.", supplemental["document_id"])
+        self.extract_documents()
+        self.call(f"{self.path}/versions/{updated['id']}", {"activate": True, "approved": True}, method="PATCH")
+        delivery = self.client.get(self.execution_path(clean)).json()["proposals"][0]["delivery"]
+        self.assertIn("원문이 교체", delivery["variants"][0]["issue"])
+        self.assertIn("원문이 교체", self.handoff(clean, [{"id": run["id"]}], code=409).json()["detail"])
+        self.assertEqual(self.client.get(f"{self.path}/workflow/proposals/{run['id']}/docx").status_code, 409)
+
+    def test_handoff_checks_release_date_in_copy_and_leaves_request_schedule_separate(self):
+        facts = [{"field": "release", "value": "2026-12-10"}]
+        self.assertFalse(confirmed_claim_warning("press_request", {
+            "body": "교재는 12월 10일 출간한다.", "press_schedule": "2026-12-08 오전 보도 희망",
+        }, facts))
+        self.assertIn("출간일", confirmed_claim_warning("press_request", {"body": "2026. 12. 11. 출간한다."}, facts))
+        self.assertIn("출간일", confirmed_claim_warning("banner21", {"copy": "12월 10일 출간"}, []))

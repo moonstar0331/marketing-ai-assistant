@@ -11,7 +11,8 @@ from app.services.followups import compact
 from app.services.generation import PENDING, selected_result
 from app.services.press_requests import (DETAILS, EXERCISE, PRESS_SOURCE_LIMIT, TOPICS, detailed_press_sources,
                                          garbled_text, recommended_press_sources)
-from app.services.review_handoff import REQUEST_DETAILS, handoff_checklist, zip_outputs
+from app.services.facts import active_evidence
+from app.services.review_handoff import agent_proposal_issue, launch_archive
 from app.services.search import SOURCE_ROWS, evidence_hit
 
 WORKFLOW_CHANNELS = (PRESS_REQUEST, "press", "banner15", "banner21")
@@ -219,6 +220,7 @@ class CampaignWorkflow:
 
     def download_proposal(self, campaign_id, request_id):
         with connection(self.database) as db:
+            db.execute("BEGIN")
             if not self._campaign(db, campaign_id)["quick"]:
                 raise KeyError(campaign_id)
             run = self.generation.row(db, campaign_id, request_id)
@@ -226,7 +228,15 @@ class CampaignWorkflow:
             if (run["status"] != "succeeded" or not run["context"].get("workflow")
                     or channel not in {PRESS_REQUEST, "press"}):
                 raise Conflict("작성이 완료된 보도자료 요청서 또는 보도자료 초안을 골라 주세요.")
+            self._check_agent_delivery(db, campaign_id, run, run["result"])
             return self.drafts.proposal_docx(channel, run["result"]["fields"])
+
+    def _check_agent_delivery(self, db, campaign_id, run, result):
+        if run["context"].get("agent_workflow"):
+            launch = self.launch_context(campaign_id, db)
+            evidence = {item["revision_id"]: item for item in active_evidence(db, campaign_id)}
+            if issue := agent_proposal_issue(run, result, launch, evidence):
+                raise Conflict(issue)
 
     def launch_defaults(self):
         with connection(self.database) as db:
@@ -241,10 +251,9 @@ class CampaignWorkflow:
 
     def download_launch(self, campaign_id, choices, details, handoff=False):
         with connection(self.database) as db:
+            db.execute("BEGIN")
             _, fact_ids = self._package_sources(db, campaign_id, [])
-            files = {}
-            channels = set()
-            questions = []
+            entries = []
             for choice in choices:
                 run = self.generation.row(db, campaign_id, choice.id)
                 context = run["context"]
@@ -252,30 +261,13 @@ class CampaignWorkflow:
                 if (run["status"] != "succeeded" or not context.get("launch_package") or channel not in WORKFLOW_CHANNELS
                         or {fact["id"] for fact in context["facts"]} != set(fact_ids)):
                     raise Conflict("현재 확정 사실을 사용해 완료한 출간 홍보 제안을 선택해 주세요.")
-                filename = CHANNELS[channel].name
-                if channel in {PRESS_REQUEST, "press"}:
-                    result = selected_result(run["result"], choice.variant_index)["fields"]
-                    fields = dict(result)
-                    if channel == PRESS_REQUEST:
-                        fields.update({key: details[key] or ("확인 필요" if key != "asset_note" else "") for key in REQUEST_DETAILS})
-                    filename += ".docx"
-                    data = self.drafts.proposal_docx(channel, fields)
-                else:
-                    if run["result"].get("variants") and choice.variant_index is None:
-                        raise Conflict("내려받을 배너 후보를 선택해 주세요.")
-                    data = (selected_result(run["result"], choice.variant_index)["fields"]["copy"] + "\n").encode("utf-8-sig")
-                    filename += ".txt"
-                if filename in files:
-                    raise Conflict("채널별로 내려받을 결과를 하나씩 선택해 주세요.")
-                files[filename] = data
-                channels.add(channel)
-                questions.extend(run["result"].get("questions", []))
-            if handoff:
-                if PRESS_REQUEST not in channels:
-                    raise Conflict("전달용 묶음에 넣을 보도자료 요청서를 선택해 주세요.")
-                launch = self.launch_context(campaign_id, db)
-                files["검토 전달 목록.txt"] = handoff_checklist(files, details, launch["facts"], questions)
-        return zip_outputs(files)
+                if run["result"].get("variants") and choice.variant_index is None:
+                    raise Conflict("내려받을 배너 후보를 선택해 주세요.")
+                result = selected_result(run["result"], choice.variant_index)
+                self._check_agent_delivery(db, campaign_id, run, result)
+                entries.append((channel, result["fields"], result["questions"]))
+            facts = self.launch_context(campaign_id, db)["facts"] if handoff else []
+        return launch_archive(entries, details, facts, handoff, self.drafts.proposal_docx)
 
     def start(self, campaign_id, requests, launch_package=False, *, agent_workflow=False, db=None):
         return_proposals = db is None

@@ -33,8 +33,16 @@ export function FactsPanel({ campaignId, request, quickTool, documentRevision, o
     return () => controller.abort();
   }, [path, request, documentRevision]);
   useEffect(() => {
-    if (!quickTool) void request<ContentIndex>(`${path}/content`).then(setContent).catch(error => setError(errorMessage(error)));
-  }, [path, quickTool, request]);
+    if (quickTool && !showQuestion) return;
+    const controller = new AbortController();
+    void request<ContentIndex>(`${path}/content`, { signal: controller.signal }).then(value => {
+      if (!controller.signal.aborted) setContent(value);
+    }).catch(error => { if (!controller.signal.aborted) setError(errorMessage(error)); });
+    return () => controller.abort();
+  }, [path, quickTool, request, showQuestion]);
+  useEffect(() => {
+    if (content && window.location.hash === '#follow-up-title') document.getElementById('follow-up-title')?.scrollIntoView();
+  }, [content]);
 
   async function confirm(event: FormEvent<HTMLFormElement>, fact: Fact) {
     event.preventDefault();
