@@ -59,7 +59,7 @@ export type GenerationRun = {
   context: { facts: { id: string; label: string; value: string; unit: string }[]; sources: Evidence[]; related: { channel: string; text: string } | null;
     question: string; channel: string | null;
     conversation?: { question: string; answer: string }[]; revision_feedback?: { from: string; fields: Record<string, string> };
-    launch_package?: boolean };
+    launch_package?: boolean; external_account_label?: string };
   result: {
     citations: number[]; questions: string[]; fields?: Record<string, string>; answer?: string;
     variants?: BannerVariant[]; variant_notice?: string; applied_variant_index?: number;

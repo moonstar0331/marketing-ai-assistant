@@ -184,7 +184,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
     app.include_router(editorial_router(catalog, documents, facts, drafts, generation, ads, writable_session))
     app.include_router(followthrough_router(drafts, writable_session))
     app.include_router(campaign_workflow_router(campaign_workflow, writable_session))
-    app.include_router(agent_router(Agent(documents, campaign_workflow), writable_session))
+    app.include_router(agent_router(Agent(documents, campaign_workflow), writable_session, ollama.status))
     app.include_router(external_router(external, writable_session))
     app.include_router(gpt_workspace_router(gpt_workspace, writable_session))
     app.include_router(ads_router(catalog, ads, writable_session))

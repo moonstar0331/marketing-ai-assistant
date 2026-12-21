@@ -2,12 +2,14 @@ import re
 import unicodedata
 from typing import Literal
 
-from app.db.database import connection
-from app.db.documents import Documents
+from app.db.database import connection, transaction
+from app.db.documents import Conflict, Documents
 from app.services.campaign_workflow import CampaignWorkflow
 from app.services.channels import BANNER_CHANNELS, CHANNELS, PRESS_REQUEST
+from app.services.facts import AGENT_REVIEW_FIELDS, agent_review_blocker
 
 Output = Literal["press_request", "banner15", "banner21"]
+Provider = Literal["local", "openai"]
 OUTPUTS = (PRESS_REQUEST, *BANNER_CHANNELS)
 REQUEST = re.compile(r"(?:보도\s*자료|보도|언론\s*보도)\s*요청\s*서|(?<!\S)요청\s*서")
 LENGTHS = r"\d{1,3}\s*자?(?:\s*(?:[,/·와과]|및|또는)\s*\d{1,3}\s*자?)*"
@@ -15,7 +17,6 @@ BANNER = re.compile(rf"배너(?:\s*문구)?(?:를|는|로|의)?\s*({LENGTHS})(?!
                     rf"(?<!\d)({LENGTHS})\s*(?:이내\s*)?(?:의\s*)?배너")
 CHOICE_WORDS = re.compile(r"말고|빼고|제외|대신|또는|아니면")
 OTHER_WORK = re.compile(r"보도\s*자료|인터뷰|뉴스레터|앱\s*푸시|프로모션|경쟁\s*교재|성과\s*보고서|마케팅\s*전략")
-REVIEW_FIELDS = {"book_title", "edition", "release", "items"}
 
 
 def _outputs(goal: str, selected: list[Output]) -> tuple[list[str], str]:
@@ -84,8 +85,7 @@ class Agent:
             db.execute("PRAGMA query_only = ON")
             db.execute("BEGIN")
             launch = self.workflow.launch_context(campaign_id, db)
-            versions = [version for document in self.documents.list(campaign_id, db)
-                        for version in document["versions"] if version["active"]]
+            versions = self._active_versions(campaign_id, db)
             excluded = set(launch["excluded_source_ids"])
             overview = ({} if launch["identity_unresolved"]
                         else self.workflow.material_overview(db, campaign_id, excluded))
@@ -98,7 +98,68 @@ class Agent:
                 "highlights": [source for doc in overview.get("documents", []) for source in doc["highlights"]
                                if not source["needs_review"] and not source["garbled"]][:6],
                 "keywords": overview.get("keywords", []), "excluded_sources": len(excluded),
-                "facts": [_fact_preview(fact) for fact in launch["facts"] if fact["field"] in REVIEW_FIELDS]}
+                "facts": [_fact_preview(fact) for fact in launch["facts"] if fact["field"] in AGENT_REVIEW_FIELDS]}
+
+    def _active_versions(self, campaign_id, db):
+        return [version for document in self.documents.list(campaign_id, db)
+                for version in document["versions"] if version["active"]]
+
+    def models(self, campaign_id: str, outputs: list[Output], local_status: dict) -> dict:
+        generation = self.workflow.generation
+        with connection(self.documents.database) as db:
+            db.execute("PRAGMA query_only = ON")
+            db.execute("BEGIN")
+            launch = self.workflow.launch_context(campaign_id, db)
+            external = generation.external.settings(db)
+            placeholders = ",".join("?" for _ in outputs)
+            recent = db.execute(f"""SELECT g.provider FROM generation_requests g JOIN drafts d ON d.id = g.draft_id
+                                  WHERE g.campaign_id = ? AND d.deleted_at IS NULL AND g.status = 'succeeded'
+                                  AND json_extract(g.context, '$.agent_workflow') = 1 AND d.channel IN ({placeholders})
+                                  AND ((g.provider = 'local' AND g.model = ?) OR (g.provider = 'openai' AND g.model = ?))
+                                  GROUP BY g.provider HAVING count(DISTINCT d.channel) = ? ORDER BY max(g.rowid) DESC""",
+                                (campaign_id, *outputs, generation.model, external["model"], len(set(outputs)))).fetchall()
+        blocker = agent_review_blocker(launch)
+        required = [fact["confirmed"]["source"] for fact in launch["facts"] if fact["confirmed"]]
+        if any(source["needs_review"] or source["garbled"] for source in required):
+            blocker = "확정 사실의 원문을 대조한 뒤 교재 정보를 다시 확인해 주세요."
+        local_reason = blocker
+        if not local_reason:
+            if local_status["state"] == "unavailable":
+                local_reason = "Ollama 연결을 확인해 주세요."
+            elif generation.model in local_status["missing"]:
+                local_reason = "설정에 표시된 로컬 생성 모델을 설치해 주세요."
+        gpt_reason = blocker
+        if not gpt_reason:
+            if not external["available"]:
+                gpt_reason = "설정에서 GPT 연결과 외부 처리 허용을 확인해 주세요."
+            elif any(not source["external_allowed"] for source in required):
+                gpt_reason = "확정 교재 정보에 GPT 전송이 허용되지 않은 발췌가 있습니다."
+
+        models = [{"id": "local", "label": "PC 로컬 모델", "model": generation.model,
+                   "available": not local_reason, "reason": local_reason},
+                  {"id": "openai", "label": "GPT", "model": external["model"],
+                   "available": not gpt_reason, "reason": gpt_reason}]
+        available = [model["id"] for model in models if model["available"]]
+        if len(available) == 1:
+            recommended, reason = available[0], "현재 연결 상태와 자료 사용 조건에 맞는 모델입니다."
+        elif not available:
+            recommended, reason = None, "지금 사용할 수 있는 모델이 없습니다. 아래 연결과 자료 상태를 확인해 주세요."
+        else:
+            recommended = next((row["provider"] for row in recent if row["provider"] in available), None)
+            reason = ("이 작업에서 요청한 산출물을 이전에 작성한 모델입니다." if recommended
+                      else "두 모델을 사용할 수 있습니다. 이번에 사용할 실행 방식을 골라 주세요.")
+        return {"models": models, "recommended": recommended, "reason": reason}
+
+    def preview(self, campaign_id: str, outputs: list[Output], provider: Provider, source_ids: list[int]):
+        with transaction(self.documents.database) as db:
+            launch = self.workflow.launch_context(campaign_id, db)
+            if message := agent_review_blocker(launch):
+                raise Conflict(message)
+            if any(version["status"] in {"queued", "running"} for version in self._active_versions(campaign_id, db)):
+                raise Conflict("참고자료 처리가 끝나면 업무 계획과 사용할 원문을 다시 확인해 주세요.")
+            self.workflow.preview(campaign_id, outputs, provider, source_ids, False, launch_package=True,
+                                  agent_workflow=True, db=db)
+        return self.workflow.proposals(campaign_id, launch_package=True, agent_workflow=True)
 
     @staticmethod
     def _next(question, versions, processing, launch, overview):
@@ -112,9 +173,6 @@ class Agent:
             return "자료에 서로 다른 교재명이나 판본이 있습니다. 교재 정보 확인에서 이번 작업에 사용할 원문을 골라 주세요.", "needs_review"
         if not overview["suggested_source_ids"]:
             return "사용할 수 있는 발췌가 없습니다. 자료 처리 결과를 확인하거나 교재 소개 자료를 더 올려 주세요.", "needs_materials"
-        for fact in launch["facts"]:
-            if fact["field"] in REVIEW_FIELDS and not fact["confirmed"] and (
-                    fact["field"] == "book_title" or fact["selection_required"] or fact["needs_ocr"]
-                    or (fact["field"] == "edition" and fact["candidates"])):
-                return (fact["question"] or f"사용할 {fact['label']}과 해당 원문을 확인해 주세요."), "needs_review"
+        if message := agent_review_blocker(launch):
+            return message, "needs_review"
         return "업무 계획을 확인할 수 있습니다.", "ready"

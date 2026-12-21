@@ -1,7 +1,11 @@
 import asyncio
+import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from threading import Event
+from unittest.mock import PropertyMock, patch
 
 import httpx
 from fastapi.testclient import TestClient
@@ -14,7 +18,9 @@ from app.db.documents import Documents
 from app.db.workspace import Workspace
 from app.main import create_app
 from app.services.ingestion import Ingestion
-from test_external import KEY, ORIGIN, extract_here
+from app.services.ollama import Ollama
+from app.services.openai_api import OpenAI
+from test_external import KEY, ORIGIN, embed, extract_here
 
 
 class AgentPlanTests(unittest.TestCase):
@@ -27,17 +33,25 @@ class AgentPlanTests(unittest.TestCase):
         self.workspace = Workspace(self.settings.data_dir)
         self.workspace.initialize()
         self.calls = []
+        self.local_ready = True
 
-        async def local(*_):
-            self.calls.append("Ollama")
-            raise AssertionError("The planner must not call a local model")
+        async def local(messages, schema):
+            self.calls.append(("local", messages))
+            return self.reply(schema), {"input_tokens": 17}
 
-        def external(_):
-            self.calls.append("GPT")
-            raise AssertionError("The planner must not call GPT")
+        def external(request):
+            payload = json.loads(request.content)
+            self.calls.append(("openai", payload["input"]))
+            output = self.reply(payload["text"]["format"]["schema"])
+            return httpx.Response(200, json={"status": "completed", "output": [{"type": "message", "role": "assistant",
+                "content": [{"type": "output_text", "text": json.dumps(output)}]}]})
+
+        async def status(_ollama):
+            return {"state": "models_missing" if self.local_ready else "unavailable", "missing": ["embedding-test"]}
 
         # Keep workers idle so the tests can advance document extraction at an exact step.
-        self.client = TestClient(create_app(self.settings, embedding_provider=local, generator=local,
+        self.enterContext(patch.object(Ollama, "status", status))
+        self.client = TestClient(create_app(self.settings, embedding_provider=embed, generator=local,
                                             openai_transport=httpx.MockTransport(external)), base_url=ORIGIN)
         self.addCleanup(self.client.close)
         ticket = Sessions(self.workspace.database).issue_ticket()
@@ -45,6 +59,21 @@ class AgentPlanTests(unittest.TestCase):
         self.headers = {"Origin": ORIGIN, "X-CSRF-Token": session.json()["csrfToken"]}
         self.catalog = Catalog(self.workspace.database)
         self.path = "/api/campaigns/" + self.catalog.create_quick("교재 출간 준비")["id"]
+
+    @staticmethod
+    def reply(schema):
+        shape = schema["properties"]
+        if "variants" in shape:
+            citations = shape["variants"]["items"]["properties"]["citations"]["items"]["enum"]
+            return {"variants": [{"copy": copy, "citations": [citations[0]]} for copy in (
+                "실전 수학 한 권으로", "해설로 오답 정리", "모의고사로 실전 점검",
+            )], "questions": []}
+        values = {"title": "실전 수학 모의고사 출간", "lead": "모의고사와 해설을 담은 실전 수학 교재가 출간을 준비합니다.",
+                  "body": "교재는 모의고사와 해설로 구성했습니다. 모의고사로 문제 유형을 살피고 해설을 참고해 놓친 풀이를 점검할 수 있습니다.",
+                  "closing": "", "copy": "실전 수학 한 권으로"}
+        citations = shape["citations"]["items"]["enum"]
+        return {"fields": {key: values[key] for key in shape["fields"]["required"]},
+                "citations": [citations[0]], "questions": []}
 
     def call(self, path, body, method="POST", code=200):
         response = self.client.request(method, path, json=body, headers=self.headers)
@@ -74,6 +103,41 @@ class AgentPlanTests(unittest.TestCase):
     def snapshot(self):
         with connection(self.workspace.database) as db:
             return list(db.iterdump())
+
+    def prepare_generation(self):
+        self.add_text("서지", "교재명: 실전 수학\n판본: 초판\n출간일: 2026-12-10\n교재 구성: 모의고사와 해설")
+        self.extract_documents()
+        book = self.confirm("book_title", "실전 수학")["confirmed"]
+        self.confirm("edition", "초판")
+        self.confirm("release", "2026-12-10")
+        self.call("/api/gpt/settings", {"enabled": True, "approved": True}, method="PUT")
+        options = self.client.get(self.path + "/generation/options").json()
+        return book["source"]["revision_id"], [item["revision_id"] for item in options["sources"]]
+
+    def allow_external(self, revision_id, allowed=True):
+        self.call(f"{self.path}/gpt/source/{revision_id}", {"allowed": allowed}, method="PUT")
+
+    def model_options(self, outputs=None):
+        return self.call(self.path + "/agent/models", {"outputs": outputs or ["press_request", "banner21"]})
+
+    def proposal_previews(self, provider, source_id, outputs=None, code=201):
+        result = self.call(self.path + "/agent/preview", {
+            "outputs": outputs or ["press_request", "banner21"], "provider": provider, "source_ids": [source_id],
+        }, code=code)
+        return [item["run"] for item in result if item["run"]] if code == 201 else result
+
+    def start_proposals(self, runs, confirm=True, code=200):
+        return self.call(self.path + "/workflow/proposals/start?agent_workflow=true&launch_package=true", {
+            "requests": [{"id": run["id"], "confirmation": run["external_payload_digest"] if confirm else None} for run in runs],
+        }, code=code)
+
+    def wait_for_runs(self, runs):
+        for _ in range(120):
+            results = [self.client.get(f"{self.path}/generation/{run['id']}").json() for run in runs]
+            if all(result["status"] not in {"preview", "queued", "running"} for result in results):
+                return results
+            time.sleep(.05)
+        self.fail(f"Agent generation did not finish: {results}")
 
     def test_routes_goal_and_asks_when_outputs_are_unclear(self):
         for goal, expected in (
@@ -152,3 +216,99 @@ class AgentPlanTests(unittest.TestCase):
         self.call(f"/api/campaigns/{campaign['id']}/agent/plan", {}, code=404)
         self.assertEqual(self.client.delete(self.path, headers=self.headers).status_code, 204)
         self.call(endpoint, {}, code=404)
+
+    def test_recommendation_uses_connection_and_external_permissions(self):
+        source, sources = self.prepare_generation()
+        before = self.snapshot()
+        result = self.model_options()
+        self.assertEqual(result["recommended"], "local")
+        self.assertIn("전송", result["models"][1]["reason"])
+        self.assertEqual(self.snapshot(), before)
+        self.proposal_previews("openai", source, code=409)
+        for revision in sources:
+            self.allow_external(revision)
+        self.assertIsNone(self.model_options()["recommended"])
+        self.local_ready = False
+        self.assertEqual(self.model_options()["recommended"], "openai")
+        self.assertEqual(self.calls, [])
+
+    def test_both_models_use_same_confirmed_facts_and_only_gpt_needs_consent(self):
+        source, sources = self.prepare_generation()
+        for revision in sources:
+            self.allow_external(revision)
+        with self.client:
+            local = self.proposal_previews("local", source)
+            self.start_proposals(local, confirm=False)
+            self.assertEqual({result["status"] for result in self.wait_for_runs(local)}, {"succeeded"})
+            self.assertEqual(self.model_options()["recommended"], "local")
+            external = self.proposal_previews("openai", source)
+            self.assertEqual([run["context"]["facts"] for run in local], [run["context"]["facts"] for run in external])
+            self.assertTrue(all(run["external_messages"] and run["context"]["external_account_label"] == "API 키 연결"
+                                for run in external))
+            self.start_proposals(external, confirm=False, code=409)
+            self.assertEqual([model for model, _ in self.calls], ["local", "local"])
+            self.start_proposals(external)
+            results = self.wait_for_runs(external)
+            self.assertEqual({result["status"] for result in results}, {"succeeded"})
+            self.assertEqual(len(next(run for run in results if run["context"]["channel"] == "banner21")["result"]["variants"]), 3)
+            self.assertEqual([model for model, _ in self.calls], ["local", "local", "openai", "openai"])
+
+    def test_changes_to_key_model_account_and_sources_invalidate_gpt_preview(self):
+        source, sources = self.prepare_generation()
+        for revision in sources:
+            self.allow_external(revision)
+        runs = self.proposal_previews("openai", source)
+        self.settings.openai_key_file.write_text("sk-test-different-key-9876", encoding="utf-8")
+        self.assertIn("API 키", self.start_proposals(runs, code=409)["detail"])
+        runs = self.proposal_previews("openai", source)
+        with patch.object(OpenAI, "model", new_callable=PropertyMock, return_value="gpt-other"):
+            self.assertIn("계정 또는 모델", self.start_proposals(runs, code=409)["detail"])
+        with patch.object(OpenAI, "binding", new_callable=PropertyMock, return_value="chatgpt:changed-account"):
+            self.assertIn("계정 또는 모델", self.start_proposals(runs, code=409)["detail"])
+        self.allow_external(source, False)
+        self.assertIn("전송 승인", self.start_proposals(runs, code=409)["detail"])
+        other = self.catalog.create_quick("다른 교재")
+        self.call(f"/api/campaigns/{other['id']}/documents/text", {"title": "다른 자료", "text": "교재명: 다른 수학"}, code=201)
+        self.extract_documents()
+        evidence = self.client.get(f"/api/campaigns/{other['id']}/facts").json()
+        foreign = next(item for item in evidence if item["field"] == "book_title")["candidates"][0]["source"]["revision_id"]
+        self.proposal_previews("openai", foreign, code=409)
+        self.assertEqual(self.calls, [])
+
+    def test_revoking_permission_after_queueing_stops_dispatch(self):
+        source, sources = self.prepare_generation()
+        for revision in sources:
+            self.allow_external(revision)
+        authorization = OpenAI.authorization
+        started, revoked = Event(), Event()
+
+        async def delay_authorization(client, binding, model):
+            credential = await authorization(client, binding, model)
+            started.set()
+            if not await asyncio.to_thread(revoked.wait, 5):
+                raise AssertionError("The test did not revoke the permission")
+            return credential
+
+        with patch.object(OpenAI, "authorization", delay_authorization), self.client:
+            runs = self.proposal_previews("openai", source, ["banner21"])
+            self.start_proposals(runs)
+            try:
+                self.assertTrue(started.wait(5))
+                self.allow_external(source, False)
+            finally:
+                revoked.set()
+            result = self.wait_for_runs(runs)[0]
+            self.assertEqual(result["status"], "failed")
+            self.assertIn("전송 승인", result["error"])
+            self.assertIsNone(result["external_dispatched_at"])
+            self.assertEqual(self.calls, [])
+
+    def test_agent_generation_rejects_out_of_scope_citations_before_apply(self):
+        source, _ = self.prepare_generation()
+        with patch.object(self, "reply", return_value={"fields": {"copy": "실전 수학"}, "citations": [99999], "questions": []}), self.client:
+            runs = self.proposal_previews("local", source, ["banner21"])
+            self.start_proposals(runs, confirm=False)
+            failed = self.wait_for_runs(runs)[0]
+        self.assertEqual(failed["status"], "failed")
+        self.assertIsNone(failed["result"])
+        self.call(f"{self.path}/generation/{failed['id']}/apply", {"expected_revision_id": failed["base_revision_id"]}, code=409)

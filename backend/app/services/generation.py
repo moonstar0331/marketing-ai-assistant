@@ -17,7 +17,7 @@ from app.services.channels import (BANNER_CHANNELS, CHANNELS, PRESS_COPY_FIELDS,
                                    allowed_numbers, format_number, numeric_claims, validate_fields)
 from app.services.drafts import Drafts
 from app.services.external_policy import ExternalPolicy, text_digest
-from app.services.facts import Facts, active_evidence
+from app.services.facts import Facts, active_evidence, agent_review_blocker
 from app.services.followups import compact, followup_questions
 from app.services.openai_api import OpenAIRequestError
 from app.services.press_requests import (PRESS_BODY_MIN, PRESS_BODY_PARAGRAPHS, PRESS_FORMAT_GUIDE, PRESS_SAMPLE_GUIDE,
@@ -286,7 +286,7 @@ class Generation:
 
     def preview(self, campaign_id, purpose, provider, draft_id, question, candidate_ids, source_ids, related_revision_id,
                 include_memo=False, previous_request_id=None, *, revised_from=None, revised_variant=None, workflow=False,
-                launch_package=False, db=None):
+                launch_package=False, agent_workflow=False, db=None):
         with (nullcontext(db) if db is not None else transaction(self.database)) as db:
             campaign = db.execute("SELECT is_demo FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone()
             if campaign is None:
@@ -355,6 +355,8 @@ class Generation:
                 context["workflow"] = True
             if launch_package:
                 context["launch_package"] = True
+            if agent_workflow:
+                context["agent_workflow"] = True
             if previous:
                 previous_context, outcome = previous["context"], previous["result"]
                 answer = outcome.get("answer") or "\n".join(outcome.get("fields", {}).values())
@@ -411,6 +413,17 @@ class Generation:
                     raise Conflict("전송할 자료 분량이 큽니다. 발췌나 메모를 줄여 주세요.")
                 model = self.external.client.model
                 context["external_binding"] = self.external.client.binding
+                if agent_workflow:
+                    if context["external_binding"] == "api_key":
+                        context["external_account_label"] = "API 키 연결"
+                        context["external_key_revision"] = self.external.client.api_key_revision()
+                        if not context["external_key_revision"]:
+                            raise Conflict("GPT 연결에 사용할 API 키를 다시 확인해 주세요.")
+                    else:
+                        profile = self.external.client.chatgpt.active()
+                        if not profile or f"chatgpt:{profile['connection']}" != context["external_binding"]:
+                            raise Conflict("GPT 연결 계정이 바뀌었습니다. 요청을 다시 미리 봐 주세요.")
+                        context["external_account_label"] = profile["label"]
                 digest = self._payload_digest(request_id, self._external_payload(context, purpose, model))
             db.execute(
                 """INSERT INTO generation_requests (id, campaign_id, draft_id, base_revision_id, purpose, provider, model,
@@ -424,9 +437,15 @@ class Generation:
 
     def _check_context(self, db, campaign_id, context):
         sources = {item["revision_id"] for item in active_evidence(db, campaign_id)}
-        facts = {item["confirmed"]["id"] for item in self.facts.table(campaign_id, db) if item["confirmed"]}
         cited = {item["revision_id"] for item in context["sources"]}
         selected = {item["id"] for item in context["facts"]}
+        if context.get("agent_workflow"):
+            launch = self.facts.launch_context(campaign_id, db)
+            facts = {item["confirmed"]["id"] for item in launch["facts"] if item["confirmed"]}
+            if selected != facts or cited.intersection(launch["excluded_source_ids"]) or agent_review_blocker(launch):
+                raise Conflict("작업 계획의 확정 사실 또는 원문이 바뀌었습니다. 계획과 제안 입력을 다시 확인해 주세요.")
+        else:
+            facts = {item["confirmed"]["id"] for item in self.facts.table(campaign_id, db) if item["confirmed"]}
         for turn in context.get("conversation", []):
             cited.update(turn["sources"])
             selected.update(turn["facts"])
@@ -458,12 +477,20 @@ class Generation:
             db.execute("UPDATE generation_requests SET status = ? WHERE id = ?", (target, request_id))
             return self.row(db, campaign_id, request_id)
 
-    def _check_model(self, run):
+    def _check_model(self, run, credential=None):
         if run["provider"] == "local" and run["model"] != self.model:
             raise Conflict("생성 모델이 변경되었습니다. 미리보기부터 다시 요청해 주세요.")
-        if run["provider"] == "openai" and (run["model"] != self.external.client.model
-                or run["context"].get("external_binding", "api_key") != self.external.client.binding):
+        if run["provider"] != "openai":
+            return
+        context = run["context"]
+        binding = context.get("external_binding", "api_key")
+        if run["model"] != self.external.client.model or binding != self.external.client.binding:
             raise Conflict("GPT 연결 계정 또는 모델이 변경되었습니다. 미리보기부터 다시 요청해 주세요.")
+        if context.get("agent_workflow") and binding == "api_key":
+            expected = context.get("external_key_revision")
+            if (not expected or expected != self.external.client.api_key_revision()
+                    or (credential is not None and expected != self.external.client.api_key_revision(credential))):
+                raise Conflict("GPT API 키 연결이 변경되었습니다. 미리보기부터 다시 요청해 주세요.")
 
     def _check_external(self, db, campaign_id, context):
         self.external.require_enabled(db)
@@ -503,7 +530,7 @@ class Generation:
             run = self.row(db, campaign_id, request_id)
             if run["provider"] != "openai" or run["status"] != "running" or not run["external_consent_at"] or run["external_dispatched_at"]:
                 raise Conflict("GPT 전송 동의가 없거나 이미 처리한 요청입니다.")
-            self._check_model(run)
+            self._check_model(run, credential)
             self._check_context(db, campaign_id, run["context"])
             self._check_external(db, campaign_id, run["context"])
             payload = self._confirmed_payload(run)
@@ -606,6 +633,8 @@ class Generation:
             self._check_model(run)
             with connection(self.database) as db:
                 self._check_context(db, run["campaign_id"], context)
+                if run["provider"] == "openai" and context.get("agent_workflow"):
+                    self._check_external(db, run["campaign_id"], context)
             if run["provider"] == "demo":
                 output, usage = _demo(context, purpose), {"input_tokens": 0, "output_tokens": 0}
             else:

@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 from sqlite3 import Connection
 
-from app.book_metadata import FIELDS, IDENTITY_FIELDS, LABELS
+from app.book_metadata import FIELDS, IDENTITY_FIELDS, LABELS, LAUNCH_FIELDS
 from app.db.catalog import now
 from app.db.database import connection, transaction
 from app.db.documents import Conflict, normalize
@@ -13,6 +13,7 @@ from app.services.press_requests import garbled_text
 from app.services.search import SOURCE_ROWS, SOURCE_SELECT, evidence_hit
 
 LINES = {key: re.compile(rf"(?:^|[\n。]|\s/\s)\s*(?:{pattern})\s*[:：]\s*([^\n。]+)") for key, (_, pattern) in FIELDS.items()}
+AGENT_REVIEW_FIELDS = {"book_title", "edition", "release", "items"}
 COUNT = r"(?<![\d.,])([0-9]+(?:,[0-9]{3})*)(?![\d.,])"
 ITEMS = re.compile(rf"{COUNT}\s*(?:문항|문제)|(?:문항|문제)(?:\s*수)?(?:은|는|이|가)?\s*{COUNT}\s*개")
 FULL_DATE = r"\d{4}\s*(?:[./-]|년)\s*\d{1,2}\s*(?:[./-]|월)\s*\d{1,2}\s*(?:일|\.)?"
@@ -105,12 +106,32 @@ def _identity_conflicts(sources, candidates, chosen):
     return incompatible
 
 
+def agent_review_blocker(launch):
+    if launch["identity_unresolved"]:
+        return "자료에 서로 다른 교재명이나 판본이 있습니다. 교재 정보 확인에서 이번 작업에 사용할 원문을 골라 주세요."
+    for fact in launch["facts"]:
+        if fact["field"] in AGENT_REVIEW_FIELDS and not fact["confirmed"] and (
+                fact["field"] == "book_title" or fact["selection_required"] or fact["needs_ocr"]
+                or (fact["field"] == "edition" and fact["candidates"])):
+            return fact["question"] or f"사용할 {fact['label']}과 해당 원문을 확인해 주세요."
+    return ""
+
+
 class Facts:
     def __init__(self, database: Path):
         self.database = database
 
     def table(self, campaign_id: str, db: Connection | None = None) -> list[dict]:
         return self.inspect(campaign_id, db)["facts"]
+
+    def launch_context(self, campaign_id: str, db: Connection) -> dict:
+        payload = self.inspect(campaign_id, db)
+        facts = [row for row in payload["facts"] if row["field"] in LAUNCH_FIELDS]
+        confirmed_sources = {row["confirmed"]["source"]["revision_id"] for row in facts if row["confirmed"]}
+        differing_sources = {item["source"]["revision_id"] for row in facts if row["field"] in {"items", "release"}
+                             for item in row["candidates"] if item.get("differs")} - confirmed_sources
+        return {"facts": facts, "excluded_source_ids": sorted(differing_sources.union(payload["excluded_source_ids"])),
+                "identity_unresolved": any(row["selection_required"] for row in facts if row["field"] in IDENTITY_FIELDS)}
 
     def inspect(self, campaign_id: str, db: Connection | None = None) -> dict:
         if db is None:

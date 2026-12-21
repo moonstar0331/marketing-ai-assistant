@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { campaignApi, errorMessage, jsonRequest, quickLink, type RequestApi } from './api';
+import { CampaignProposals } from './campaign-workflow';
 import { evidenceLink, type Candidate, type Evidence } from './editorial-types';
 import { AlertModal } from './modal';
 import { sourceLabel } from './source-viewer';
@@ -104,6 +105,8 @@ export function AgentPlanPanel({ workId, request, documentRevision }: {
             </li>)}</ul>}
           </li>)}</ul>
         </section>}
+        {plan.status === 'ready' && <CampaignProposals campaignId={workId} request={request} quickTool="agent"
+          documentRevision={documentRevision} plannedOutputs={plan.outputs.map(output => output.id)} />}
       </div>}
   </section>;
 }

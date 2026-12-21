@@ -1,6 +1,8 @@
 import asyncio
+import hmac
 import json
 import re
+import secrets
 from contextlib import aclosing, asynccontextmanager
 
 import httpx
@@ -23,6 +25,7 @@ class OpenAI:
         self.settings = settings
         self.transport = transport
         self.chatgpt = ChatGPTSignIn(settings.origin, settings.data_dir, transport)
+        self._connection_secret = secrets.token_bytes(32)
 
     @property
     def model(self) -> str:
@@ -52,6 +55,10 @@ class OpenAI:
         if profile := self.chatgpt.active():
             return bool(profile["model"] and profile["credentials"])
         return self._key() is not None
+
+    def api_key_revision(self, credential: str | None = None) -> str | None:
+        key = credential if credential is not None else self._key()
+        return hmac.digest(self._connection_secret, key.encode(), "sha256").hex() if key else None
 
     def payload(self, messages: list[dict], schema: dict, model: str, binding: str, *, output_limit: int = 1800) -> dict:
         text = {"format": {"type": "json_schema", "name": "marketing_proposal", "strict": True, "schema": schema}}

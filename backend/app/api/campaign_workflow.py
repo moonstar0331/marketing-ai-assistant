@@ -81,8 +81,8 @@ def campaign_workflow_router(workflow: CampaignWorkflow, access):
         return workflow.overview(campaign_id)
 
     @router.get("/proposals")
-    def proposals(campaign_id: str, launch_package: bool = False):
-        return workflow.proposals(campaign_id, launch_package)
+    def proposals(campaign_id: str, launch_package: bool = False, agent_workflow: bool = False):
+        return workflow.proposals(campaign_id, launch_package, agent_workflow=agent_workflow)
 
     @router.post("/proposals/preview", status_code=201)
     def preview(campaign_id: str, data: ProposalPreview):
@@ -90,8 +90,8 @@ def campaign_workflow_router(workflow: CampaignWorkflow, access):
                                 data.launch_package)
 
     @router.post("/proposals/start")
-    def start(campaign_id: str, data: StartBundle, launch_package: bool = False):
-        return workflow.start(campaign_id, data.requests, launch_package)
+    def start(campaign_id: str, data: StartBundle, launch_package: bool = False, agent_workflow: bool = False):
+        return workflow.start(campaign_id, data.requests, launch_package, agent_workflow=agent_workflow)
 
     @router.post("/proposals/{channel}/feedback", status_code=201)
     def feedback(campaign_id: str, channel: Channel, data: Feedback):
