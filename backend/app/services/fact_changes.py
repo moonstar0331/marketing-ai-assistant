@@ -6,7 +6,7 @@ from collections import defaultdict
 from app.book_metadata import IDENTITY_FIELDS, LAUNCH_FIELDS
 from app.db.database import connection, transaction
 from app.db.documents import Conflict
-from app.services.channels import CHANNELS, DATES
+from app.services.channels import CHANNELS, DATES, INSTAGRAM
 from app.services.facts import _candidates, _identity_conflicts, _value_key, active_evidence
 from app.services.search import SOURCE_ROWS, evidence_hit
 
@@ -141,7 +141,8 @@ class FactChanges:
         if not transitions:
             return []
         impacts = []
-        drafts = db.execute("SELECT * FROM drafts WHERE campaign_id = ? AND deleted_at IS NULL ORDER BY created_at", (campaign_id,))
+        drafts = db.execute("SELECT * FROM drafts WHERE campaign_id = ? AND channel != ? AND deleted_at IS NULL ORDER BY created_at",
+                            (campaign_id, INSTAGRAM))
         for draft in drafts:
             revision = self.drafts.revision(db, draft["id"], draft["current_revision_id"])
             inputs = json.loads(revision["external_inputs"] or "{}")

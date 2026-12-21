@@ -13,7 +13,8 @@ from app.db.catalog import now
 from app.db.database import connection, transaction
 from app.db.documents import Conflict
 from app.ads.links import draft_ad_context
-from app.services.channels import CHANNELS, DEFAULT_BLOCKED, PRESS_COPY_FIELDS, PRESS_REQUEST, TEMPLATE_VERSION, validate_fields
+from app.services.channels import (CHANNELS, DEFAULT_BLOCKED, INSTAGRAM, INSTAGRAM_TEMPLATE, PRESS_COPY_FIELDS,
+                                   PRESS_REQUEST, TEMPLATE_VERSION, validate_fields)
 from app.services.facts import Facts, active_evidence
 from app.services.press_request_docx import request_layout
 from app.services.press_requests import press_starter, recommended_press_sources, request_length_notes
@@ -75,7 +76,7 @@ class Drafts:
         return self.detail(campaign_id, draft_id)
 
     def create_in(self, db: Connection, campaign_id: str, channel: str) -> str:
-        template = CHANNELS.get(channel)
+        template = INSTAGRAM_TEMPLATE if channel == INSTAGRAM else CHANNELS.get(channel)
         if template is None:
             raise KeyError(channel)
         draft_id = str(uuid4())
@@ -90,7 +91,7 @@ class Drafts:
         with connection(self.database) as db:
             rows = db.execute(
                 """SELECT d.*, r.fields, r.external_allowed, r.created_at AS updated_at FROM drafts d JOIN draft_revisions r ON d.current_revision_id = r.id
-                   WHERE d.campaign_id = ? AND d.deleted_at IS NULL ORDER BY r.id DESC""", (campaign_id,),
+                   WHERE d.campaign_id = ? AND d.channel != ? AND d.deleted_at IS NULL ORDER BY r.id DESC""", (campaign_id, INSTAGRAM),
             ).fetchall()
         return [{**dict(item), "fields": json.loads(item["fields"])} for item in rows]
 
@@ -107,6 +108,8 @@ class Drafts:
             raise Conflict("다른 화면에서 먼저 편집했습니다. 작성 중인 내용을 복사한 뒤 최신 버전을 열어 주세요.")
 
     def _check(self, db: Connection, draft, revision: dict) -> dict:
+        if draft["channel"] == INSTAGRAM:
+            return {"errors": ["인스타그램 게시물은 빠른 작업에서 검토해 주세요."], "warnings": [], "counts": {}}
         eligible = {source["revision_id"]: source["text"] for source in active_evidence(db, draft["campaign_id"])}
         facts = [dict(item["confirmed"], field=item["field"]) for item in self.facts.table(draft["campaign_id"], db)
                  if item["confirmed"] and item["confirmed"]["source"]["revision_id"] in revision["citations"]]
@@ -198,8 +201,8 @@ class Drafts:
         rows = db.execute(
             """SELECT r.id, r.fields, d.channel, d.campaign_id, c.title, d.id AS draft_id
                FROM drafts d JOIN campaigns c ON c.id = d.campaign_id JOIN draft_revisions r ON r.id = d.current_revision_id
-               WHERE d.state IN ('reviewed', 'exported') AND d.deleted_at IS NULL AND c.deleted_at IS NULL
-               AND c.edition_id = (SELECT edition_id FROM campaigns WHERE id = ?) ORDER BY r.id DESC""", (campaign_id,),
+               WHERE d.state IN ('reviewed', 'exported') AND d.channel != ? AND d.deleted_at IS NULL AND c.deleted_at IS NULL
+               AND c.edition_id = (SELECT edition_id FROM campaigns WHERE id = ?) ORDER BY r.id DESC""", (INSTAGRAM, campaign_id),
         )
         return [{**dict(row), "fields": {key: text for key, text in json.loads(row["fields"]).items()
                                         if text and key != "link" and (row["channel"] != PRESS_REQUEST or key in PRESS_COPY_FIELDS)}}

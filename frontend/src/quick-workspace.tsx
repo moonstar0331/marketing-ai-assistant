@@ -5,6 +5,7 @@ import { CampaignProposals } from './campaign-workflow';
 import { acceptedDocuments, documentUploadHint, DocumentsPanel, type ImportOutcome } from './documents';
 import { DraftsPanel } from './drafts-panel';
 import { FactsPanel } from './facts-panel';
+import { InstagramWorkspace } from './instagram-workspace';
 import { PromoteQuick } from './launch-package';
 import { AlertModal } from './modal';
 import { SharedFolder } from './shared-folder';
@@ -19,6 +20,7 @@ const tools = {
   press: '보도자료',
   banner15: '배너 15자',
   banner21: '배너 21자',
+  instagram: '인스타그램 게시물',
   edit: '문구 편집·검토',
 } as const;
 type QuickTool = keyof typeof tools;
@@ -114,7 +116,8 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
       {tool === 'facts' && <FactsPanel campaignId={work.id} request={request} quickTool={tool}
         documentRevision={documentRevision} onLaunch={() => chooseTool('launch')} />}
       {tool === 'edit' && <DraftsPanel campaignId={work.id} request={request} quick />}
-      {tool !== 'summary' && tool !== 'facts' && tool !== 'edit' && tool !== 'agent' && <CampaignProposals key={tool} campaignId={work.id} request={request} quickTool={tool}
+      {tool === 'instagram' && <InstagramWorkspace key={work.id} campaignId={work.id} request={request} documentRevision={documentRevision} />}
+      {tool !== 'summary' && tool !== 'facts' && tool !== 'edit' && tool !== 'agent' && tool !== 'instagram' && <CampaignProposals key={tool} campaignId={work.id} request={request} quickTool={tool}
         documentRevision={documentRevision} />}
       {tool === 'launch' && <PromoteQuick work={work} request={request} />}
     </> : workId ? (error ? <a href={quickLink()}>빠른 작업 목록으로 돌아가기</a>

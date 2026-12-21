@@ -15,6 +15,7 @@ from app.api.editorial import editorial_router
 from app.api.editorial_followthrough import followthrough_router
 from app.api.external import CHATGPT_COOKIE, external_router
 from app.api.gpt_workspace import gpt_workspace_router
+from app.api.instagram import instagram_router
 from app.api.recovery import recovery_router
 from app.api.sessions import COOKIE_NAME, SESSION_SECONDS, Sessions, csrf_token
 from app.api.trash import trash_router
@@ -35,6 +36,7 @@ from app.services.facts import Facts
 from app.services.generation import Generation
 from app.services.gpt_workspace import GPTWorkspace
 from app.services.ingestion import Ingestion
+from app.services.instagram import Instagram
 from app.services.ollama import Ollama
 from app.services.openai_api import OpenAI
 from app.services.search import Search
@@ -187,6 +189,7 @@ def create_app(settings: Settings, *, embedding_provider=None, extractor=None, g
     app.include_router(agent_router(Agent(documents, campaign_workflow), writable_session, ollama.status))
     app.include_router(external_router(external, writable_session))
     app.include_router(gpt_workspace_router(gpt_workspace, writable_session))
+    app.include_router(instagram_router(Instagram(documents, drafts, generation), writable_session))
     app.include_router(ads_router(catalog, ads, writable_session))
     app.include_router(recovery_router(recovery, writable_session))
     app.include_router(trash_router(Trash(workspace.database), writable_session))

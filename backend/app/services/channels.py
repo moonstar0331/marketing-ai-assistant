@@ -7,6 +7,12 @@ from urllib.parse import urlsplit
 TEMPLATE_VERSION = 1
 DEFAULT_BLOCKED = ["무조건 합격", "100% 보장"]
 PRESS_REQUEST = "press_request"
+INSTAGRAM = "instagram"
+INSTAGRAM_COPY = {"caption": "게시글 본문", "hashtags": "해시태그",
+                  **{key: f"카드 {index} {label}" for index in range(1, 5)
+                     for key, label in ((f"title{index}", "제목"), (f"text{index}", "설명"))}}
+INSTAGRAM_LIMITS = {key: 54 if key.startswith("title") else 130 if key.startswith("text") else
+                    800 if key == "caption" else 150 for key in INSTAGRAM_COPY}
 PRESS_COPY_FIELDS = ("title", "lead", "body")
 BANNER_CHANNELS = ("banner15", "banner21")
 
@@ -17,6 +23,18 @@ class Channel:
     fields: dict[str, str]
     limits: dict[str, int]
     optional: tuple[str, ...] = ()
+
+
+INSTAGRAM_TEMPLATE = Channel("인스타그램 게시물", {**INSTAGRAM_COPY, "layout": "카드 배치"}, INSTAGRAM_LIMITS)
+
+
+def instagram_hashtags(value: str) -> str:
+    tags = {}
+    for word in re.split(r"[\s,;#]+", unicodedata.normalize("NFC", value)):
+        clean = "".join(char for char in word if char.isalnum() or char == "_")
+        if clean:
+            tags.setdefault(clean.casefold(), f"#{clean}")
+    return " ".join(tags.values())
 
 
 CHANNELS = {

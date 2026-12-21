@@ -9,7 +9,7 @@ from app.db.catalog import Catalog
 from app.db.database import connection, transaction
 from app.db.documents import Documents
 from app.services.ads import Ads
-from app.services.channels import CHANNELS, PRESS_REQUEST, TEMPLATE_VERSION, valid_link
+from app.services.channels import CHANNELS, INSTAGRAM, PRESS_REQUEST, TEMPLATE_VERSION, valid_link
 from app.services.drafts import Drafts
 from app.services.facts import Facts
 from app.services.generation import Generation
@@ -186,6 +186,8 @@ def editorial_router(catalog: Catalog, documents: Documents, facts: Facts, draft
 
     @router.post(path + "/content", status_code=201)
     def create(campaign_id: str, data: DraftCreate):
+        if data.channel == INSTAGRAM:
+            raise KeyError(data.channel)
         return drafts.create(campaign_id, data.channel)
 
     @router.get(path + "/content/{draft_id}")

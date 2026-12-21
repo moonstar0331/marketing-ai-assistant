@@ -13,8 +13,9 @@ import httpx
 from app.db.catalog import now
 from app.db.database import connection, transaction
 from app.db.documents import Conflict
-from app.services.channels import (BANNER_CHANNELS, CHANNELS, PRESS_COPY_FIELDS, PRESS_REQUEST, TEMPLATE_VERSION,
-                                   allowed_numbers, format_number, numeric_claims, validate_fields)
+from app.services.channels import (BANNER_CHANNELS, CHANNELS, INSTAGRAM, INSTAGRAM_TEMPLATE, PRESS_COPY_FIELDS, PRESS_REQUEST,
+                                   TEMPLATE_VERSION, allowed_numbers, format_number, instagram_hashtags, numeric_claims,
+                                   validate_fields)
 from app.services.drafts import Drafts
 from app.services.external_policy import ExternalPolicy, text_digest
 from app.services.facts import Facts, active_evidence
@@ -123,6 +124,10 @@ def _validate(result: dict, context: dict, purpose: str) -> dict:
     if not citations:
         raise Conflict("모델이 원문 근거를 인용하지 않았습니다. 문구의 근거가 되는 원문을 골라 다시 요청해 주세요.")
     channel = context.get("channel")
+    if channel == INSTAGRAM:
+        fields["hashtags"] = instagram_hashtags(fields["hashtags"])
+        if not 3 <= len(fields["hashtags"].split()) <= 5 or not all(value.strip() for value in fields.values()):
+            raise Conflict("카드별 제목·설명, 본문, 서로 다른 해시태그 3~5개가 필요합니다. 발췌를 바꿔 다시 요청해 주세요.")
     facts = [fact for fact in context["facts"] if fact["revision_id"] in citations]
     evidence = [item["text"] for item in context["sources"] if item["revision_id"] in citations]
     quantities = allowed_numbers(facts, channel=channel, cited_text=evidence)
@@ -288,7 +293,7 @@ class Generation:
 
     def preview(self, campaign_id, purpose, provider, draft_id, question, candidate_ids, source_ids, related_revision_id,
                 include_memo=False, previous_request_id=None, *, revised_from=None, revised_variant=None, workflow=False,
-                launch_package=False, agent_workflow=False, db=None):
+                launch_package=False, agent_workflow=False, instagram_layout=None, db=None):
         with (nullcontext(db) if db is not None else transaction(self.database)) as db:
             campaign = db.execute("SELECT is_demo FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone()
             if campaign is None:
@@ -337,10 +342,14 @@ class Generation:
                 ).fetchone()
                 if row is None:
                     raise KeyError(related_revision_id)
+                if row["channel"] == INSTAGRAM:
+                    raise Conflict("인스타그램 게시물은 전용 화면에서 편집해 주세요.")
                 related = {"id": row["id"], "channel": CHANNELS[row["channel"]].name,
                            "text": "\n".join(value for key, value in json.loads(row["fields"]).items()
                                              if key != "link" and (row["channel"] != PRESS_REQUEST or key in PRESS_COPY_FIELDS))[:600]}
             channel = draft["channel"] if draft else None
+            if (channel == INSTAGRAM) != (instagram_layout is not None):
+                raise Conflict("인스타그램 문구 제안은 빠른 작업에서 시작해 주세요.")
             press_format = "gpt" if provider == "openai" else "local" if provider == "local" else None
             press_format = press_format if channel == PRESS_REQUEST else None
             excerpt_limit = {"gpt": 850, "local": 340}.get(press_format, 260)
@@ -377,9 +386,15 @@ class Generation:
                     context["external_history"] = {key: list(dict.fromkeys([*values, *earlier.get(key, [])]))
                                                    for key, values in inherited.items()}
             if channel:
-                channel_template = CHANNELS[channel]
+                channel_template = INSTAGRAM_TEMPLATE if channel == INSTAGRAM else CHANNELS[channel]
                 revision = self.drafts.revision(db, draft_id, draft["current_revision_id"])
                 editable = PRESS_COPY_FIELDS if channel == PRESS_REQUEST else tuple(key for key in channel_template.fields if key != "link")
+                if channel == INSTAGRAM:
+                    editable = ("caption", "hashtags", *(key for index in range(1, len(instagram_layout.cards) + 1)
+                                                          for key in (f"title{index}", f"text{index}")))
+                    context["instagram_revision"] = [draft_id, draft["current_revision_id"]]
+                    context["instagram_versions"] = list(dict.fromkeys(item.version_id for item in
+                                                                       [*instagram_layout.cards, *instagram_layout.books]))
                 if press_format == "gpt":
                     editable = (*editable, "closing")
                 context["fields"] = {key: channel_template.fields[key] for key in editable}
@@ -415,7 +430,7 @@ class Generation:
                     raise Conflict("전송할 자료 분량이 큽니다. 발췌나 메모를 줄여 주세요.")
                 model = self.external.client.model
                 context["external_binding"] = self.external.client.binding
-                if agent_workflow:
+                if agent_workflow or channel == INSTAGRAM:
                     if context["external_binding"] == "api_key":
                         context["external_account_label"] = "API 키 연결"
                         context["external_key_revision"] = self.external.client.api_key_revision()
@@ -438,6 +453,14 @@ class Generation:
             return self.row(db, campaign_id, request_id)
 
     def _check_context(self, db, campaign_id, context):
+        if revision := context.get("instagram_revision"):
+            if not db.execute("""SELECT 1 FROM drafts WHERE id = ? AND current_revision_id = ?
+                                 AND campaign_id = ? AND deleted_at IS NULL""", (*revision, campaign_id)).fetchone():
+                raise Conflict("게시물 편집본이 변경되었습니다. 현재 편집본으로 요청을 다시 미리 봐 주세요.")
+            active = {row[0] for row in db.execute("SELECT active_version_id FROM documents WHERE campaign_id = ? AND deleted_at IS NULL",
+                                                   (campaign_id,))}
+            if set(context["instagram_versions"]) - active:
+                raise Conflict("카드에 사용한 원본이 변경되었습니다. 현재 이미지로 다시 요청해 주세요.")
         sources = {item["revision_id"] for item in active_evidence(db, campaign_id)}
         cited = {item["revision_id"] for item in context["sources"]}
         selected = {item["id"] for item in context["facts"]}
@@ -488,7 +511,7 @@ class Generation:
         binding = context.get("external_binding", "api_key")
         if run["model"] != self.external.client.model or binding != self.external.client.binding:
             raise Conflict("GPT 연결 계정 또는 모델이 변경되었습니다. 미리보기부터 다시 요청해 주세요.")
-        if context.get("agent_workflow") and binding == "api_key":
+        if (context.get("agent_workflow") or context.get("channel") == INSTAGRAM) and binding == "api_key":
             expected = context.get("external_key_revision")
             if (not expected or expected != self.external.client.api_key_revision()
                     or (credential is not None and expected != self.external.client.api_key_revision(credential))):
@@ -545,7 +568,8 @@ class Generation:
         if context.get("launch_package"):
             lines.append("확정 사실을 우선 사용하세요. 발췌에 값이 달라도 미확정 수치와 일정은 사용하지 마세요.")
         if context["channel"]:
-            lines.append(f"채널: {CHANNELS[context['channel']].name}")
+            channel = INSTAGRAM_TEMPLATE if context["channel"] == INSTAGRAM else CHANNELS[context["channel"]]
+            lines.append(f"채널: {channel.name}")
             if count := context.get("banner_variant_count"):
                 lines.append(f"서로 다른 배너 후보 {count}개")
             lines.extend(f"{key}: {label}" + (f" (최대 {context['limits'][key]}자)" if key in context['limits'] else "")

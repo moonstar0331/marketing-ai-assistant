@@ -1,0 +1,209 @@
+import io
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+import httpx
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.api.sessions import Sessions
+from app.config import Settings
+from app.main import create_app
+from app.services.instagram import _reading
+
+ORIGIN = "http://127.0.0.1:8765"
+
+
+def block(text, box):
+    return {"text": text, "method": "ocr", "needs_review": True, "locator": {"kind": "page", "page": 1, "box": box}}
+
+
+def comparison_lines():
+    yield block("중 등 필 수", [.13, .19, .25, .20])
+    yield block("중 등 심 화", [.44, .19, .56, .20])
+    yield block("고 등 필 수", [.74, .19, .86, .20])
+    yield block("7507H (25 개 ×30 일)", [.10, .21, .29, .22])
+    yield block("750 개 (25 개 ×30 일)", [.40, .21, .59, .22])
+    yield block("1,200 개 (30 개 ×40 일)", [.69, .21, .90, .22])
+    yield block("본 문 예시", [.20, .30, .50, .32])
+    yield block("워 크 북", [.20, .68, .50, .72])
+
+
+class InstagramTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.sent = []
+        self.local = []
+        self.key = root / "openai_api_key"
+        self.key.write_text("sk-instagram-test-first-key", encoding="utf-8")
+
+        async def extract(_path, _format, _unit):
+            return {"blocks": list(comparison_lines())}
+
+        async def embed(texts):
+            return [[1.0, 0.0] for _ in texts]
+
+        def result(schema):
+            properties = schema["properties"]
+            self.assertNotIn("layout", properties["fields"]["required"])
+            fields = {key: "단계별 국어 어휘를 살펴보세요" for key in properties["fields"]["required"]}
+            fields["hashtags"] = "#국어어휘 국어어휘 #중등국어 #필국어"
+            return {"fields": fields, "citations": properties["citations"]["items"]["enum"][:1], "questions": []}
+
+        async def generate(messages, schema):
+            self.local.append(messages)
+            return result(schema), {}
+
+        def external(request):
+            payload = json.loads(request.content)
+            self.sent.append(payload)
+            output = result(payload["text"]["format"]["schema"])
+            return httpx.Response(200, json={"status": "completed", "usage": {"input_tokens": 10, "output_tokens": 5},
+                "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": json.dumps(output)}]}]})
+
+        settings = Settings(ORIGIN, root / "data", root / "static", "http://127.0.0.1:1", "qwen-test", "embed-test",
+                            "gpt-test", self.key)
+        self.client = self.enterContext(TestClient(create_app(
+            settings, embedding_provider=embed, extractor=extract, generator=generate,
+            openai_transport=httpx.MockTransport(external)), base_url=ORIGIN))
+        self.headers = {"Origin": ORIGIN}
+        ticket = Sessions(settings.data_dir / "workspace.sqlite3").issue_ticket()
+        self.headers["X-CSRF-Token"] = self.client.post("/api/session", json={"ticket": ticket}, headers=self.headers).json()["csrfToken"]
+
+    def send(self, method, path, body=None, status=200, **kwargs):
+        response = self.client.request(method, path, json=body, headers=self.headers, **kwargs)
+        self.assertEqual(response.status_code, status, response.text if response.status_code != status else "")
+        return response
+
+    @staticmethod
+    def image(filename, width, color):
+        payload = io.BytesIO()
+        Image.new("RGB", (width, 3000), color).save(payload, "JPEG")
+        return "files", (filename, payload.getvalue(), "image/jpeg")
+
+    def create_work(self, files=None):
+        if files is None:
+            files = [self.image("필국어-중등필수(w700).jpg", 700, "blue"),
+                     self.image("필국어-중등필수_940.jpg", 940, "navy"),
+                     self.image("필국어-중등심화_940.jpg", 940, "purple"),
+                     self.image("필국어-고등필수_940.jpg", 940, "red")]
+        work = self.send("POST", "/api/quick", files=files).json()["work"]
+        base = f"/api/campaigns/{work['id']}"
+        for _ in range(120):
+            docs = self.send("GET", base + "/documents").json()
+            if len(docs) == len(files) and all(group["versions"][0]["status"] == "completed" for group in docs):
+                return base, docs
+            time.sleep(.05)
+        self.fail("테스트 이미지 처리가 완료되지 않았습니다.")
+
+    def wait_run(self, path):
+        for _ in range(120):
+            run = self.send("GET", path).json()
+            if run["status"] not in {"queued", "running"}:
+                self.assertEqual(run["status"], "succeeded", run.get("error"))
+                return run
+            time.sleep(.05)
+        self.fail("AI 테스트 요청이 완료되지 않았습니다.")
+
+    def test_spatial_counts_belong_to_the_right_book_and_unlabeled_counts_are_unconfirmed(self):
+        rows = [{**value, "revision_id": index} for index, value in enumerate(comparison_lines(), 1)]
+        for name, expected, evidence in (("중등필수", 750, [4, 1]), ("중등심화", 750, [5, 2]), ("고등필수", 1200, [6, 3])):
+            reading = _reading({"id": "v", "filename": f"필국어-{name}_940.jpg"}, rows)
+            self.assertEqual((reading.count, reading.evidence_ids, reading.reviewed), (expected, evidence, False))
+        reading = _reading({"id": "v", "filename": "필국어-고등필수_940.jpg"}, rows[3:4])
+        self.assertIsNone(reading.count)
+
+    def test_quick_layout_zip_is_identical_to_preview_and_stale_sources_block_export(self):
+        base, docs = self.create_work()
+        path = base + "/instagram"
+        inventory = self.send("GET", path).json()
+        layout = inventory["initial"]
+        self.assertEqual(len(layout["books"]), 3)
+        self.assertEqual(len(layout["cards"]), 4)
+        self.assertTrue(all(next(item for item in inventory["sources"] if item["id"] == book["version_id"])["width"] == 940
+                            for book in layout["books"]))
+        layout["cards"].reverse()
+        layout["cards"][0]["title"] = "워크북과 미니북을 함께"
+        layout["caption"] = "교재 단계별로 어휘를 익혀 보세요."
+        layout["hashtags"] = "#국어어휘 국어어휘 #중등국어 #필국어"
+        for book in layout["books"]:
+            self.assertTrue(book["evidence_ids"])
+            book["reviewed"] = True
+        saved = self.send("PUT", path, {"layout": layout, "revision_id": None}).json()
+        revision = saved["revision_id"]
+        self.send("PUT", path, {"layout": layout, "revision_id": None}, status=409)
+        self.send("POST", path + "/export", {"revision_id": revision, "reviewed": False}, status=409)
+        output = self.send("POST", path + "/export", {"revision_id": revision, "reviewed": True})
+        with ZipFile(io.BytesIO(output.content)) as archive:
+            for index, card in enumerate(layout["cards"]):
+                image_data = archive.read(f"{index + 1:02d}-{card['role']}.jpg")
+                self.assertEqual(image_data, self.send("GET", path + f"/cards/{revision}/{index}.jpg").content)
+                with Image.open(io.BytesIO(image_data)) as picture:
+                    self.assertEqual((picture.format, picture.size), ("JPEG", (1080, 1350)))
+            self.assertEqual(archive.read("게시글 본문.txt").decode(), layout["caption"])
+            self.assertEqual(archive.read("해시태그.txt").decode(), "#국어어휘 #중등국어 #필국어")
+            self.assertIn("[확인]", archive.read("검토 목록.txt").decode())
+        doc = next(group for group in docs if group["versions"][0]["id"] == layout["cards"][0]["version_id"])
+        files = [self.image("교체_940.jpg", 940, "green")]
+        new = self.send("POST", base + "/documents?document_id=" + doc["id"], files=files).json()[0]["version"]
+        for _ in range(110):
+            status = self.send("GET", base + "/documents").json()
+            if any(version["id"] == new["id"] and version["status"] == "completed" for group in status for version in group["versions"]):
+                break
+            time.sleep(.05)
+        self.send("PATCH", base + f"/versions/{new['id']}", {"activate": True})
+        self.assertTrue(self.send("GET", path).json()["outdated"])
+        self.send("POST", path + "/export", {"revision_id": revision, "reviewed": True}, status=409)
+
+    def test_models_keep_external_permission_and_request_consent(self):
+        base, documents = self.create_work([self.image("필국어-고등필수_940.jpg", 940, "red")])
+        path = base + "/instagram"
+        version = documents[0]["versions"][0]["id"]
+        self.send("PATCH", base + f"/versions/{version}", {"approved": True})
+        inventory = self.send("GET", path).json()
+        current = self.send("PUT", path, {"layout": inventory["initial"], "revision_id": None}).json()
+        evidence = inventory["sources"][0]["evidence"][-1]
+        data = {"provider": "openai", "revision_id": current["revision_id"], "source_ids": [evidence["revision_id"]]}
+        self.send("PUT", "/api/gpt/settings", {"enabled": True, "approved": True})
+        self.send("POST", path + "/generation", data, status=409)
+        self.send("PUT", base + f"/gpt/source/{evidence['revision_id']}", {"allowed": True})
+        preview = self.send("POST", path + "/generation", data, status=201).json()
+        self.assertEqual(preview["model"], "gpt-test")
+        self.assertFalse(self.sent)
+        prompt = json.dumps(preview["external_messages"], ensure_ascii=False)
+        self.assertIn(evidence["text"], prompt)
+        self.assertNotIn(version, prompt)
+        self.assertNotIn("image", prompt)
+        start = base + f"/generation/{preview['id']}/start"
+        self.send("POST", start, {}, status=409)
+        self.key.write_text("sk-instagram-test-replacement-key", encoding="utf-8")
+        self.send("POST", start, {"external_confirmation": preview["external_payload_digest"]}, status=409)
+        self.assertFalse(self.sent)
+        preview = self.send("POST", path + "/generation", data, status=201).json()
+        run_path = base + f"/generation/{preview['id']}"
+        self.send("POST", run_path + "/start", {"external_confirmation": preview["external_payload_digest"]})
+        self.wait_run(run_path)
+        self.assertEqual(len(self.sent), 1)
+        self.assertFalse(self.local)
+        self.send("POST", run_path + "/apply", {"expected_revision_id": current["revision_id"]})
+        saved = self.send("GET", path).json()["saved"]
+        self.assertEqual(saved["layout"]["hashtags"], "#국어어휘 #중등국어 #필국어")
+        self.assertEqual(saved["layout"]["cards"][0]["crop"], current["layout"]["cards"][0]["crop"])
+        self.assertEqual(saved["citations"], data["source_ids"])
+        local = self.send("POST", path + "/generation", {**data, "provider": "local", "revision_id": saved["revision_id"]}, status=201).json()
+        self.assertEqual(local["model"], "qwen-test")
+        local_path = base + f"/generation/{local['id']}"
+        self.send("POST", local_path + "/start")
+        self.wait_run(local_path)
+        self.assertEqual(len(self.local), 1)
+        self.assertEqual(len(self.sent), 1)
+        stale = self.send("POST", path + "/generation", {**data, "revision_id": saved["revision_id"]}, status=201).json()
+        saved["layout"]["caption"] = "담당자가 다듬은 게시글입니다."
+        edited = self.send("PUT", path, {"layout": saved["layout"], "revision_id": saved["revision_id"]}).json()
+        self.assertEqual(edited["source_ids"], data["source_ids"])
+        self.send("POST", base + f"/generation/{stale['id']}/start", {"external_confirmation": stale["external_payload_digest"]}, status=409)
+        self.assertEqual(len(self.sent), 1)

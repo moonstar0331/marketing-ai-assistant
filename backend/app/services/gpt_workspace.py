@@ -188,7 +188,8 @@ class GPTWorkspace:
                                  (thread_id, message_id)).fetchone()
             if message is None:
                 raise KeyError(message_id)
-            if field == "link" or field not in CHANNELS[draft["channel"]].fields:
+            template = CHANNELS.get(draft["channel"])
+            if not template or field == "link" or field not in template.fields:
                 raise Conflict("답변을 추가할 문구 항목을 선택해 주세요.")
             revision = self.drafts.revision(db, draft_id, expected)
             citations = list(dict.fromkeys([*revision["citations"], *json.loads(message["source_ids"])]))
