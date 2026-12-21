@@ -203,6 +203,35 @@ class InstagramTests(unittest.TestCase):
         with ZipFile(io.BytesIO(output.content)) as archive:
             self.assertEqual(archive.read("01-cover.jpg"), manual_image)
 
+    def test_edits_to_an_individual_card_design_are_saved_and_exported(self):
+        base, _ = self.create_work([self.image("교재 상세.jpg", 940, "red")])
+        path = base + "/instagram"
+        layout = self.send("GET", path).json()["initial"]
+        original = self.send("PUT", path, {"layout": layout, "revision_id": None}).json()
+        original_id = original["revision_id"]
+        original_cover = self.send("GET", path + f"/cards/{original_id}/0.jpg").content
+        original_example = self.send("GET", path + f"/cards/{original_id}/1.jpg").content
+        layout["cards"][0]["design"] = {
+            "font_family": "serif", "title_weight": "regular", "title_scale": 125,
+            "description_scale": 80, "alignment": "left", "image_layout": "inset",
+        }
+        edited = self.send("PUT", path, {"layout": layout, "revision_id": original_id}).json()
+        revision = edited["revision_id"]
+        self.assertEqual(self.send("GET", path).json()["saved"]["layout"]["cards"][0]["design"], layout["cards"][0]["design"])
+        edited_cover = self.send("GET", path + f"/cards/{revision}/0.jpg").content
+        self.assertNotEqual(edited_cover, original_cover)
+        self.assertEqual(self.send("GET", path + f"/cards/{revision}/1.jpg").content, original_example)
+
+        layout["background_style"] = "solid"
+        solid = self.send("PUT", path, {"layout": layout, "revision_id": revision}).json()["revision_id"]
+        preview = self.send("GET", path + f"/cards/{solid}/0.jpg").content
+        with Image.open(io.BytesIO(preview)) as image:
+            self.assertTrue(all(abs(top - bottom) <= 3 for top, bottom in
+                                zip(image.getpixel((5, 10)), image.getpixel((5, 1320)))))
+        output = self.send("POST", path + "/export", {"revision_id": solid})
+        with ZipFile(io.BytesIO(output.content)) as archive:
+            self.assertEqual(archive.read("01-cover.jpg"), preview)
+
     def test_quick_layout_zip_is_identical_to_preview_and_stale_sources_block_export(self):
         base, docs = self.create_work()
         path = base + "/instagram"

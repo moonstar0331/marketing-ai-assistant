@@ -10,6 +10,27 @@
 .instagram-preview { grid-area: preview; }
 .instagram-downloads { margin-block-start: var(--space-3); }
 
+.instagram-scan-status {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+
+.instagram-design-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--space-2) var(--space-4);
+}
+
+.instagram-design-controls input[type="range"] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent);
+}
+
+.instagram-design-reset { margin-block-start: var(--space-3); }
+
 .instagram-editor, .instagram-fields, .instagram-item > .form-stack {
   display: grid;
   min-width: 0;

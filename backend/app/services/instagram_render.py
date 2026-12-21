@@ -42,17 +42,25 @@ PALETTES = {
 }
 
 
-@lru_cache(maxsize=32)
-def _font(size, bold):
+@lru_cache(maxsize=48)
+def _font(size, bold, family):
     windows = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    nanum = Path("/usr/share/fonts/truetype/nanum")
+    mac = Path("/System/Library/Fonts")
     filenames = [
-        windows / ("malgunbd.ttf" if bold else "malgun.ttf"),
-        Path("/usr/share/fonts/truetype/nanum") / ("NanumGothicBold.ttf" if bold else "NanumGothic.ttf"),
-        Path("/System/Library/Fonts/AppleSDGothicNeo.ttc"),
+        (windows / ("malgunbd.ttf" if bold else "malgun.ttf"), False),
+        (nanum / ("NanumGothicBold.ttf" if bold else "NanumGothic.ttf"), False),
+        (mac / "AppleSDGothicNeo.ttc", False),
     ]
-    for path in filenames:
+    if family == "serif":
+        filenames[:0] = [
+            (windows / "batang.ttc", bold),
+            (nanum / ("NanumMyeongjoBold.ttf" if bold else "NanumMyeongjo.ttf"), False),
+            (mac / "Supplemental/AppleMyungjo.ttf", bold),
+        ]
+    for path, needs_stroke in filenames:
         if path.is_file():
-            return ImageFont.truetype(str(path), size)
+            return ImageFont.truetype(str(path), size), max(1, round(size / 85)) if needs_stroke else 0
     raise Conflict("카드에 한글을 표시할 글꼴이 없습니다. 맑은 고딕 또는 나눔고딕을 설치해 주세요.")
 
 
@@ -74,18 +82,18 @@ def _wrap(draw, text, font, width):
     return lines
 
 
-def _write(draw, text, xy, width, height, size, bold=False, fill=INK, *, center=False, minimum=16):
+def _write(draw, text, xy, width, height, size, bold=False, fill=INK, *, center=False, minimum=16, family="sans"):
     if not text.strip():
         return
     x, y = xy
     for step in range(size, minimum - 1, -2):
-        font = _font(step, bold)
-        lines = _wrap(draw, "\n".join(" ".join(line.split()) for line in text.splitlines() if line.strip()), font, width)
+        font, stroke = _font(step, bold, family)
+        lines = _wrap(draw, "\n".join(" ".join(line.split()) for line in text.splitlines() if line.strip()), font, width - 2 * stroke)
         line_height = round(step * 1.23)
         if len(lines) * line_height <= height:
             for index, line in enumerate(lines):
                 left = x + (width - draw.textlength(line, font=font)) / 2 if center else x
-                draw.text((left, y + index * line_height), line, font=font, fill=fill, anchor="lt")
+                draw.text((left, y + index * line_height), line, font=font, fill=fill, anchor="lt", stroke_width=stroke)
             return
     raise Conflict("카드에 문구가 모두 들어가지 않습니다. 제목이나 설명을 조금 줄여 주세요.")
 
@@ -142,8 +150,10 @@ def suggest_background(source, crop, *, cutout=False):
 
 
 @lru_cache(maxsize=4)
-def _background(theme, hero):
+def _background(theme, hero, style):
     palette = PALETTES[theme]
+    if style == "solid":
+        return Image.new("RGB", (WIDTH, HEIGHT), palette.top)
     canvas = Image.new("RGB", (WIDTH, HEIGHT))
     draw = ImageDraw.Draw(canvas)
     top, bottom = ImageColor.getrgb(palette.top), ImageColor.getrgb(palette.bottom)
@@ -158,20 +168,27 @@ def _background(theme, hero):
 
 
 def _hero(canvas, draw, layout, card, path_for, palette):
+    design = card.design
     book = next((item for item in layout.books if item.version_id == card.version_id), None)
     if layout.kicker:
         draw.rounded_rectangle((287, 72, 793, 148), radius=38, fill=palette.pill)
         _write(draw, layout.kicker, (303, 92), 474, 48, 37, True, palette.ink, center=True)
-    _write(draw, card.title, (56, 208), 968, 290, 111, True, palette.headline, center=True)
-    _write(draw, card.text, (85, 523), 910, 96, 34, True, palette.text, center=True)
+    centered = design.alignment == "center"
+    _write(draw, card.title, (56, 208), 968, 290, round(111 * design.title_scale / 100),
+           design.title_weight == "bold", palette.headline, center=centered, family=design.font_family)
+    _write(draw, card.text, (85 if centered else 56, 523), 910, 96, round(34 * design.description_scale / 100),
+           True, palette.text, center=centered, family=design.font_family)
     photo = _fragment(path_for(card.version_id), card.crop, cutout=bool(book and book.cutout))
-    if photo.mode == "RGBA":
-        _paste(canvas, photo, (146, 630, 788, 870))
-    else:
-        _paste(canvas, photo, (108, 640, 864, 690))
+    hero_boxes = {
+        "standard": ((108, 640, 864, 690), (146, 630, 788, 870)),
+        "large": ((56, 623, 968, 727), (84, 623, 912, 952)),
+        "inset": ((195, 700, 690, 540), (195, 682, 690, 610)),
+    }
+    standard_box, cutout_box = hero_boxes[design.image_layout]
+    _paste(canvas, photo, cutout_box if photo.mode == "RGBA" else standard_box)
 
 
-def _comparison(canvas, draw, layout, path_for):
+def _comparison(canvas, draw, layout, path_for, image_layout, title_growth):
     books = layout.books
     columns = min(len(books), 3)
     if not columns:
@@ -182,11 +199,13 @@ def _comparison(canvas, draw, layout, path_for):
     width = (878 - 24 * (columns - 1)) // columns
     for index, book in enumerate(books):
         col, row = index % columns, index // columns
-        x, y = 101 + col * (width + 24), (578 if compact else 582) + row * row_height
+        x, y = 101 + col * (width + 24), (578 if compact else 582) + row * row_height + title_growth
         wash, band, ink = BOOK_COLORS[index % len(BOOK_COLORS)]
-        photo_height = 149 if compact else 295
+        photo_height = (149 if compact else 295) - title_growth
+        margin = {"standard": 16, "large": 4, "inset": 31}[image_layout]
+        photo_size = photo_height + {"standard": 0, "large": 12, "inset": -38}[image_layout]
         _paste(canvas, _fragment(path_for(book.version_id), book.crop, cutout=book.cutout),
-               (x + 16, y, width - 32, photo_height))
+               (x + margin, y + max(0, (photo_height - photo_size) // 2), width - 2 * margin, photo_size))
         display_name = book.title
         prefix = layout.series_title.strip()
         if prefix and display_name.startswith(prefix) and display_name[len(prefix):].strip():
@@ -212,14 +231,16 @@ def _comparison(canvas, draw, layout, path_for):
 
 
 def _interior(canvas, draw, layout, card, path_for, palette):
+    design = card.design
+    title_growth = round(max(0, design.title_scale - 100) * .6)
     if layout.series_title == "필 국어 어휘" and any(book.cutout for book in layout.books):
-        _write(draw, "필", (221, 69), 168, 193, 162, True, palette.accent)
+        _write(draw, "필", (221, 69), 168, 193, 162, True, palette.accent, family=design.font_family)
         _write(draw, layout.kicker, (386, 87), 460, 47, 35, False, palette.accent)
-        _write(draw, "국어어휘", (381, 140), 482, 136, 112, True, palette.text)
+        _write(draw, "국어어휘", (381, 140), 482, 136, 112, True, palette.text, family=design.font_family)
     else:
         _write(draw, layout.kicker, (75, 84), 930, 55, 30, False, palette.accent, center=True)
         _write(draw, layout.series_title or (layout.books[0].title if layout.books else card.title),
-               (60, 141), 960, 140, 104, True, palette.text, center=True)
+               (60, 141), 960, 140, 104, True, palette.text, center=True, family=design.font_family)
     roles = [role for role in TABS if any(item.role == role for item in layout.cards)]
     width = 924 // len(roles)
     for position, role in enumerate(roles):
@@ -230,32 +251,43 @@ def _interior(canvas, draw, layout, card, path_for, palette):
         _write(draw, TABS[role], (x + 11, y + 19), width - 24, 88, 32, active,
                palette.ink if active else palette.text, center=True)
     draw.rounded_rectangle((78, 441, 1002, 1220), 34, fill=palette.paper)
-    _write(draw, card.title, (105, 472), 870, 67, 50, True, center=True)
-    _write(draw, card.text, (118, 542 if card.role != "comparison" else 530), 844,
-           75 if card.role != "comparison" else 53, 32, center=True)
+    centered = design.alignment == "center"
+    _write(draw, card.title, (105, 472), 870, 67 + title_growth,
+           round(50 * design.title_scale / 100), design.title_weight == "bold", center=centered, family=design.font_family)
+    text_y = 530 if card.role == "comparison" else 542
+    _write(draw, card.text, (118 if centered else 105, text_y + title_growth), 844,
+           53 if card.role == "comparison" else 75, round(32 * design.description_scale / 100),
+           center=centered, family=design.font_family)
     if card.role == "comparison":
-        _comparison(canvas, draw, layout, path_for)
+        _comparison(canvas, draw, layout, path_for, design.image_layout, title_growth)
     else:
         source = path_for(card.version_id)
         fragment = _fragment(source, card.crop)
         if card.role == "supplement" and card.secondary_crop:
+            photo_x, photo_width, photo_height = {"standard": (105, 462, 270), "large": (92, 487, 285),
+                                                   "inset": (145, 382, 224)}[design.image_layout]
             for idx, (photo, label, description, ink) in enumerate((
                 (fragment, "워크북", "배운 어휘를 다시 확인해 보세요.", "#6552b5"),
                 (_fragment(source, card.secondary_crop), "미니북", "뜻과 예문을 펼쳐 복습해 보세요.", "#2379b7"),
             )):
-                y = 621 + idx * 293
-                _paste(canvas, photo, (105, y, 462, 270))
+                y = 621 + idx * 293 + title_growth
+                _paste(canvas, photo, (photo_x, y + max(0, (270 - photo_height) // 2), photo_width, photo_height))
                 _write(draw, label, (599, y + 67), 345, 58, 43, True, ink)
                 draw.line((599, y + 131, 933, y + 131), fill="#c9dbef", width=2)
                 _write(draw, description, (599, y + 147), 332, 90, 29)
         else:
-            draw.rounded_rectangle((104, 621, 976, 1186), 24, fill="white")
+            draw.rounded_rectangle((104, 621 + title_growth, 976, 1186), 24, fill="white")
+            x, y, width, height = {"standard": (117, 632, 846, 543), "large": (97, 617, 886, 575),
+                                   "inset": (178, 683, 724, 441)}[design.image_layout]
+            y += title_growth
+            height -= title_growth
             if card.role == "supplement" and fragment.height > fragment.width * 1.65:
                 split = fragment.height // 2
-                _paste(canvas, fragment.crop((0, 0, fragment.width, split)), (117, 632, 410, 543))
-                _paste(canvas, fragment.crop((0, split, fragment.width, fragment.height)), (553, 632, 410, 543))
+                column_width = (width - 26) // 2
+                _paste(canvas, fragment.crop((0, 0, fragment.width, split)), (x, y, column_width, height))
+                _paste(canvas, fragment.crop((0, split, fragment.width, fragment.height)), (x + column_width + 26, y, column_width, height))
             else:
-                _paste(canvas, fragment, (117, 632, 846, 543))
+                _paste(canvas, fragment, (x, y, width, height))
     _write(draw, layout.publisher, (110, 1264), 860, 51, 33, True, palette.text, center=True)
 
 
@@ -263,7 +295,7 @@ def render_card(layout, index, path_for):
     card = layout.cards[index]
     theme = layout.suggested_background if layout.background == "auto" else layout.background
     palette = PALETTES[theme]
-    canvas = _background(theme, card.role == "cover").copy()
+    canvas = _background(theme, card.role == "cover", layout.background_style).copy()
     draw = ImageDraw.Draw(canvas)
     if card.role == "cover":
         _hero(canvas, draw, layout, card, path_for, palette)

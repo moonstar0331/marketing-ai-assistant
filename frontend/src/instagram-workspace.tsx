@@ -12,11 +12,16 @@ const backgrounds = { blue: '파랑', purple: '보라', red: '로즈', green: '�
 type Background = keyof typeof backgrounds;
 const cropLabels = { left: '왼쪽', top: '위', right: '오른쪽', bottom: '아래' } as const;
 type Crop = Record<keyof typeof cropLabels, number>;
-type Card = { role: Role; version_id: string; crop: Crop; secondary_crop?: Crop | null; title: string; text: string };
+type CardDesign = { font_family: 'sans' | 'serif'; title_weight: 'regular' | 'bold'; title_scale: number;
+  description_scale: number; alignment: 'center' | 'left'; image_layout: 'standard' | 'large' | 'inset' };
+const defaultDesign: CardDesign = { font_family: 'sans', title_weight: 'bold', title_scale: 100,
+  description_scale: 100, alignment: 'center', image_layout: 'standard' };
+type Card = { role: Role; version_id: string; crop: Crop; secondary_crop?: Crop | null; title: string; text: string; design?: CardDesign };
 type Book = { version_id: string; crop: Crop; title: string; audience: string; count: number | null; evidence_ids: number[];
   reviewed: boolean; description: string };
 type Layout = { cards: Card[]; books: Book[]; caption: string; hashtags: string; scan_source_ids: number[];
-  series_title: string; kicker: string; publisher: string; background: Background | 'auto'; suggested_background: Background };
+  series_title: string; kicker: string; publisher: string; background: Background | 'auto'; suggested_background: Background;
+  background_style: 'gradient' | 'solid' };
 type Saved = { id: string; revision_id: number; layout: Layout; citations: number[] };
 type Source = {
   id: string; filename: string; width: number; height: number; book: Book; approved: boolean;
@@ -24,6 +29,35 @@ type Source = {
 };
 type Inventory = { sources: Source[]; initial: Layout | null; saved: Saved | null; outdated: string[];
   scanning: boolean; suggestion_id: string | null; suggestion_sources: Evidence[] };
+
+function DesignControls({ design, onChange }: { design: CardDesign; onChange: (design: CardDesign) => void }) {
+  return <details className="instagram-item">
+    <summary>글꼴과 이미지 배치</summary>
+    <div className="instagram-design-controls">
+      <label>글꼴<select value={design.font_family} onChange={event => onChange({ ...design, font_family: event.currentTarget.value as CardDesign['font_family'] })}>
+        <option value="sans">고딕체</option><option value="serif">명조체</option>
+      </select></label>
+      <label>제목 굵기<select value={design.title_weight} onChange={event => onChange({ ...design, title_weight: event.currentTarget.value as CardDesign['title_weight'] })}>
+        <option value="regular">보통</option><option value="bold">굵게</option>
+      </select></label>
+      <label><span>제목 크기 <small className="subtle">{design.title_scale}%</small></span>
+        <input type="range" min="70" max="140" step="5" value={design.title_scale}
+          onChange={event => onChange({ ...design, title_scale: event.currentTarget.valueAsNumber })} />
+      </label>
+      <label><span>설명 크기 <small className="subtle">{design.description_scale}%</small></span>
+        <input type="range" min="70" max="140" step="5" value={design.description_scale}
+          onChange={event => onChange({ ...design, description_scale: event.currentTarget.valueAsNumber })} />
+      </label>
+      <label>문구 정렬<select value={design.alignment} onChange={event => onChange({ ...design, alignment: event.currentTarget.value as CardDesign['alignment'] })}>
+        <option value="center">가운데</option><option value="left">왼쪽</option>
+      </select></label>
+      <label>이미지 배치<select value={design.image_layout} onChange={event => onChange({ ...design, image_layout: event.currentTarget.value as CardDesign['image_layout'] })}>
+        <option value="standard">기본</option><option value="large">크게</option><option value="inset">여백 넓게</option>
+      </select></label>
+    </div>
+    <button type="button" className="ghost instagram-design-reset" onClick={() => onChange(defaultDesign)}>기본 디자인으로 되돌리기</button>
+  </details>;
+}
 
 function CropPicker({ source, crop, onChange, base, suggested, label = '원본에서 자를 영역 보기' }: {
   source: Source; crop: Crop; onChange: (crop: Crop) => void; base: string; suggested?: Evidence; label?: string;
@@ -252,9 +286,15 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
     <p className="subtle">자료를 스캔해 카드 이미지, 게시글 본문, 해시태그를 함께 제안합니다. 제안을 그대로 내려받거나 편집할 수 있습니다.</p>
     <AlertModal title="인스타그램 게시물 작업" message={error} />
     {inventory.scanning && <p role="status" className="subtle">새 자료를 읽고 게시물 제안을 갱신하고 있습니다.</p>}
-    {inventory.initial && <div className="actions">
+    {inventory.initial && <div className="instagram-scan-status">
       {useSuggestionPreview && <span role="status">{inventory.suggestion_sources.length ? '스캔한 내용을 바탕으로 초안을 만들었습니다.'
         : '읽을 수 있는 문구가 적어 이미지와 파일명으로 기본안을 만들었습니다.'}</span>}
+      {!!inventory.suggestion_sources.length && useSuggestionPreview && <details>
+        <summary>제안에 사용한 원문</summary>
+        <ul className="plain-list">{inventory.suggestion_sources.map(item => <li key={item.revision_id}>
+          <a href={evidenceLink(item, 'instagram')}>{item.filename} · {item.text.slice(0, 72)}</a>
+        </li>)}</ul>
+      </details>}
       {JSON.stringify(inventory.initial) !== JSON.stringify(layout) && <button type="button" disabled={busy}
           onClick={() => {
             if (!inventory.initial) return;
@@ -263,12 +303,6 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
             setSelected(null);
             setCard(0);
           }}>최신 스캔 제안으로 바꾸기</button>}
-      {!!inventory.suggestion_sources.length && useSuggestionPreview && <details>
-        <summary>제안에 사용한 원문</summary>
-        <ul className="plain-list">{inventory.suggestion_sources.map(item => <li key={item.revision_id}>
-          <a href={evidenceLink(item, 'instagram')}>{item.filename} · {item.text.slice(0, 72)}</a>
-        </li>)}</ul>
-      </details>}
     </div>}
     {!!inventory.outdated.length && !fromSuggestion && <div className="status-message" role="status">
       {inventory.outdated.map(issue => <p key={issue}>{issue}</p>)}
@@ -362,6 +396,10 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
             <option value="auto">표지 색상에 맞춤 · {backgrounds[layout.suggested_background]}</option>
             {(Object.entries(backgrounds) as [Background, string][]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>
+          <label>배경 표현<select value={layout.background_style}
+            onChange={event => change({ ...layout, background_style: event.currentTarget.value as Layout['background_style'] })}>
+            <option value="gradient">그라데이션</option><option value="solid">단색</option>
+          </select></label>
           <details className="instagram-item">
             <summary>카드 공통 표기</summary>
             <div className="form-stack">
@@ -384,6 +422,10 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
                   onChange={event => changeCard(index, { ...item, title: event.currentTarget.value })} /></label>
                 <label>설명<textarea maxLength={130} rows={2} value={item.text}
                   onChange={event => changeCard(index, { ...item, text: event.currentTarget.value })} /></label>
+                <DesignControls design={item.design ?? defaultDesign} onChange={design => {
+                  changeCard(index, { ...item, design });
+                  setCard(index);
+                }} />
                 <ImageSelect sources={sources} value={item.version_id} label={item.role === 'comparison' ? '비교 근거 이미지' : undefined}
                   onChange={id => {
                   const next = sources.find(value => value.id === id);

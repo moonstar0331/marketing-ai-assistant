@@ -50,6 +50,15 @@ class Crop(BaseModel):
         return self
 
 
+class CardDesign(BaseModel):
+    font_family: Literal["sans", "serif"] = "sans"
+    title_weight: Literal["regular", "bold"] = "bold"
+    title_scale: int = Field(default=100, ge=70, le=140)
+    description_scale: int = Field(default=100, ge=70, le=140)
+    alignment: Literal["center", "left"] = "center"
+    image_layout: Literal["standard", "large", "inset"] = "standard"
+
+
 class Card(BaseModel):
     role: Role
     version_id: str = Field(min_length=1, max_length=60)
@@ -57,6 +66,7 @@ class Card(BaseModel):
     secondary_crop: Crop | None = None
     title: str = Field(max_length=54)
     text: str = Field(max_length=130)
+    design: CardDesign = Field(default_factory=CardDesign)
 
 
 class Book(BaseModel):
@@ -82,6 +92,7 @@ class Layout(BaseModel):
     publisher: str = Field(default="", max_length=30)
     background: Background | Literal["auto"] = "auto"
     suggested_background: Background = "sand"
+    background_style: Literal["gradient", "solid"] = "gradient"
 
 
 def crop_from_box(box) -> Crop:
