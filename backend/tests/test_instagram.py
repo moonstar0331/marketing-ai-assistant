@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import tempfile
@@ -31,6 +32,7 @@ def comparison_lines():
     yield block("1,200 개 (30 개 ×40 일)", [.69, .21, .90, .22])
     yield block("본 문 예시", [.20, .30, .50, .32])
     yield block("워 크 북", [.20, .68, .50, .72])
+    yield block("국 어 어 휘·사 고 도 구 어 익히기", [.18, .25, .80, .27])
 
 
 class InstagramTests(unittest.TestCase):
@@ -38,10 +40,13 @@ class InstagramTests(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.sent = []
         self.local = []
+        self.pause_scan = False
         self.key = root / "openai_api_key"
         self.key.write_text("sk-instagram-test-first-key", encoding="utf-8")
 
         async def extract(_path, _format, _unit):
+            while self.pause_scan:
+                await asyncio.sleep(.03)
             return {"blocks": list(comparison_lines())}
 
         async def embed(texts):
@@ -117,6 +122,44 @@ class InstagramTests(unittest.TestCase):
         reading = _reading({"id": "v", "filename": "필국어-고등필수_940.jpg"}, rows[3:4])
         self.assertIsNone(reading.count)
 
+    def test_scan_proposes_images_caption_and_tags_and_downloads_without_review(self):
+        self.pause_scan = True
+        files = [self.image("교재 상세.jpg", 940, "blue")]
+        work = self.send("POST", "/api/quick", files=files).json()["work"]
+        path = f"/api/campaigns/{work['id']}/instagram"
+        pending = self.send("GET", path).json()
+        self.assertTrue(pending["scanning"])
+        self.assertIsNone(pending["initial"])
+        self.pause_scan = False
+        for _ in range(120):
+            ready = self.send("GET", path).json()
+            if ready["initial"]:
+                break
+            time.sleep(.05)
+        else:
+            self.fail("스캔 후 게시물 제안을 불러오지 못했습니다.")
+        layout = ready["initial"]
+        self.assertIsNone(ready["saved"])
+        self.assertEqual([card["role"] for card in layout["cards"]], ["cover", "example", "supplement"])
+        self.assertIn("사고도구어", layout["caption"])
+        self.assertIn("#국어어휘", layout["hashtags"])
+        self.assertTrue(layout["scan_source_ids"])
+        self.assertFalse(layout["books"][0]["reviewed"])
+        auto_image = self.send("GET", path + f"/suggestions/{ready['suggestion_id']}/0.jpg").content
+        saved = self.send("PUT", path, {"layout": layout, "revision_id": None}).json()
+        revision = saved["revision_id"]
+        current_image = self.send("GET", path + f"/cards/{revision}/0.jpg?download=true")
+        self.assertEqual(current_image.content, auto_image)
+        self.assertIn("attachment", current_image.headers["Content-Disposition"])
+        archive_file = self.send("POST", path + "/export", {"revision_id": revision})
+        with ZipFile(io.BytesIO(archive_file.content)) as archive:
+            self.assertEqual(archive.read("01-cover.jpg"), auto_image)
+            self.assertEqual(archive.read("게시글 본문.txt").decode(), layout["caption"])
+            self.assertEqual(archive.read("해시태그.txt").decode(), layout["hashtags"])
+            self.assertEqual(len(archive.namelist()), len(layout["cards"]) + 2)
+        self.assertFalse(self.local)
+        self.assertFalse(self.sent)
+
     def test_quick_layout_zip_is_identical_to_preview_and_stale_sources_block_export(self):
         base, docs = self.create_work()
         path = base + "/instagram"
@@ -136,8 +179,7 @@ class InstagramTests(unittest.TestCase):
         saved = self.send("PUT", path, {"layout": layout, "revision_id": None}).json()
         revision = saved["revision_id"]
         self.send("PUT", path, {"layout": layout, "revision_id": None}, status=409)
-        self.send("POST", path + "/export", {"revision_id": revision, "reviewed": False}, status=409)
-        output = self.send("POST", path + "/export", {"revision_id": revision, "reviewed": True})
+        output = self.send("POST", path + "/export", {"revision_id": revision})
         with ZipFile(io.BytesIO(output.content)) as archive:
             for index, card in enumerate(layout["cards"]):
                 image_data = archive.read(f"{index + 1:02d}-{card['role']}.jpg")
@@ -146,7 +188,7 @@ class InstagramTests(unittest.TestCase):
                     self.assertEqual((picture.format, picture.size), ("JPEG", (1080, 1350)))
             self.assertEqual(archive.read("게시글 본문.txt").decode(), layout["caption"])
             self.assertEqual(archive.read("해시태그.txt").decode(), "#국어어휘 #중등국어 #필국어")
-            self.assertIn("[확인]", archive.read("검토 목록.txt").decode())
+            self.assertEqual(len(archive.namelist()), len(layout["cards"]) + 2)
         doc = next(group for group in docs if group["versions"][0]["id"] == layout["cards"][0]["version_id"])
         files = [self.image("교체_940.jpg", 940, "green")]
         new = self.send("POST", base + "/documents?document_id=" + doc["id"], files=files).json()[0]["version"]
@@ -157,7 +199,8 @@ class InstagramTests(unittest.TestCase):
             time.sleep(.05)
         self.send("PATCH", base + f"/versions/{new['id']}", {"activate": True})
         self.assertTrue(self.send("GET", path).json()["outdated"])
-        self.send("POST", path + "/export", {"revision_id": revision, "reviewed": True}, status=409)
+        self.send("GET", path + f"/suggestions/{inventory['suggestion_id']}/0.jpg", status=409)
+        self.send("POST", path + "/export", {"revision_id": revision}, status=409)
 
     def test_models_keep_external_permission_and_request_consent(self):
         base, documents = self.create_work([self.image("필국어-고등필수_940.jpg", 940, "red")])

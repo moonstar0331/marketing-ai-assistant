@@ -546,7 +546,7 @@ button.remove-button {
 .version-actions:empty { display: none; }
 :is(.document-actions, .version-actions) button { min-height: 2.75rem; }
 :is(.document-actions, .version-actions) .version-open { padding-inline: var(--space-3); }
-.document-actions .version-open { white-space: nowrap; }
+.document-actions :is(.version-open, .document-cancel) { white-space: nowrap; }
 :is(.document-actions, .version-actions) .version-open[aria-pressed="true"] { background: var(--accent-wash); border-color: var(--accent-text); color: var(--accent-text); }
 .version-state[data-status="completed"] { background: var(--ok-wash); color: var(--ok); }
 .version-state:is([data-status="queued"], [data-status="running"]) { background: var(--info-wash); color: var(--info); }
@@ -707,7 +707,9 @@ button:disabled:is(.primary, .ghost, .modal-danger, .remove-button),
   .quick-switch button { flex: 1 1 auto; }
   .document-entry { padding-inline: var(--space-3); }
   .document-heading, .document-actions { gap: var(--space-2); }
-  .document-actions .version-open { padding-inline: var(--space-2); }
+  .document-heading:has(.document-actions .document-cancel) { grid-template-columns: minmax(0, 1fr); }
+  .document-actions:has(.document-cancel) { justify-content: flex-end; flex-wrap: wrap; }
+  .document-actions :is(.version-open, .document-cancel) { padding-inline: var(--space-2); }
   .version-row { grid-template-columns: minmax(0, 1fr); }
   .version-summary { min-height: 0; }
   .version-actions { justify-content: flex-start; }

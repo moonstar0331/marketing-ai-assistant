@@ -177,6 +177,8 @@ export function DocumentsPanel({ campaignId, request, quickTool, onDocumentChang
   </button>;
   const approveButton = (version: Version) => <button type="button" disabled={!version.approved && version.progress.completed === 0}
     onClick={() => void changeVersion(version, 'approve')}>{version.approved ? '근거 사용 중지' : '근거로 사용'}</button>;
+  const cancelButton = (version: Version) => ['queued', 'running'].includes(version.status) &&
+    <button className="document-cancel" type="button" onClick={() => void changeVersion(version, 'cancel')}>처리 취소</button>;
   const library = <>
     {removed && <p role="status" className="status-success">자료를 휴지통으로 이동했습니다. <a href="/settings#trash-title">휴지통 열기</a></p>}
     {loading ? <p role="status">등록 자료를 불러오는 중입니다.</p> : documents.length === 0 && <p className="empty">등록된 자료가 없습니다.</p>}
@@ -191,6 +193,7 @@ export function DocumentsPanel({ campaignId, request, quickTool, onDocumentChang
               {headingVersion && versionState(headingVersion)}
             </div>
             <div className="document-actions">
+              {headingVersion && cancelButton(headingVersion)}
               {headingVersion && openOriginal(headingVersion)}
               {approveVersion && approveButton(approveVersion)}
               <RemoveButton request={request} url={`${path}/documents/${encodeURIComponent(document.id)}`} label="자료 삭제" title={document.title}
@@ -223,7 +226,7 @@ export function DocumentsPanel({ campaignId, request, quickTool, onDocumentChang
                 {!version.active && <button type="button" disabled={version.progress.completed === 0}
                   onClick={() => void changeVersion(version, 'activate')}>이 버전 적용</button>}
                 {['failed', 'partial', 'cancelled'].includes(version.status) && <button type="button" onClick={() => void changeVersion(version, 'retry')}>남은 항목 재시도</button>}
-                {['queued', 'running'].includes(version.status) && <button type="button" onClick={() => void changeVersion(version, 'cancel')}>처리 취소</button>}
+                {version !== headingVersion && cancelButton(version)}
               </div>
             </div>)}
           </div>

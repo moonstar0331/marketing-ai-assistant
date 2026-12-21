@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { campaignApi, errorMessage, jsonRequest, type RequestApi } from './api';
 import { evidenceLink, type Evidence, type GenerationOptions, type GenerationRun } from './editorial-types';
 import { ExternalPermission } from './external-permission';
@@ -12,13 +12,14 @@ const cropLabels = { left: '왼쪽', top: '위', right: '오른쪽', bottom: '�
 type Crop = Record<keyof typeof cropLabels, number>;
 type Card = { role: Role; version_id: string; crop: Crop; title: string; text: string };
 type Book = { version_id: string; crop: Crop; title: string; audience: string; count: number | null; evidence_ids: number[]; reviewed: boolean };
-type Layout = { cards: Card[]; books: Book[]; caption: string; hashtags: string };
+type Layout = { cards: Card[]; books: Book[]; caption: string; hashtags: string; scan_source_ids: number[] };
 type Saved = { id: string; revision_id: number; layout: Layout; citations: number[] };
 type Source = {
   id: string; filename: string; width: number; height: number; book: Book; approved: boolean;
   regions: Record<Role, { crop: Crop; evidence_id: number | null }>; evidence: Evidence[];
 };
-type Inventory = { sources: Source[]; initial: Layout | null; saved: Saved | null; outdated: string[]; checklist: string[] };
+type Inventory = { sources: Source[]; initial: Layout | null; saved: Saved | null; outdated: string[];
+  scanning: boolean; suggestion_id: string | null; suggestion_sources: Evidence[] };
 
 function CropPicker({ source, crop, onChange, base, suggested }: {
   source: Source; crop: Crop; onChange: (crop: Crop) => void; base: string; suggested?: Evidence;
@@ -65,15 +66,14 @@ function ImageSelect({ sources, value, onChange }: { sources: Source[]; value: s
   </label>;
 }
 
-function PostPreview({ layout, saved, path, card, onCard, dirty }: {
-  layout: Layout; saved: Saved | null; path: string; card: number; onCard: (index: number) => void; dirty: boolean;
+function PostPreview({ layout, shown, imageBase, card, onCard, dirty, children }: {
+  layout: Layout; shown: Layout | null; imageBase: string; card: number; onCard: (index: number) => void; dirty: boolean; children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [failedImage, setFailedImage] = useState('');
   const swipe = useRef<number | null>(null);
-  const shown = saved?.layout;
   const index = Math.min(card, (shown?.cards.length ?? 1) - 1);
-  const image = saved ? `${path}/cards/${saved.revision_id}/${index}.jpg` : '';
+  const image = imageBase ? `${imageBase}/${index}.jpg` : '';
   const long = layout.caption.length > 84 || layout.caption.split('\n').length > 2;
   function move(step: number) {
     if (shown) onCard(Math.max(0, Math.min(shown.cards.length - 1, index + step)));
@@ -94,7 +94,7 @@ function PostPreview({ layout, saved, path, card, onCard, dirty }: {
         }}>
         {image && failedImage !== image
           ? <img src={image} alt={shown?.cards[index].title || '인스타그램 카드'} draggable={false} onError={() => setFailedImage(image)} />
-          : <p className="subtle">{failedImage === image && image ? '이 카드를 표시할 수 없습니다. 원본과 한글 글꼴을 확인해 주세요.' : '미리보기 갱신을 누르면 카드가 표시됩니다.'}</p>}
+          : <p className="subtle">{failedImage === image && image ? '이 카드를 표시할 수 없습니다. 원본과 한글 글꼴을 확인해 주세요.' : '스캔이 끝나면 추천 카드가 표시됩니다.'}</p>}
       </div>
       {shown && <div className="instagram-preview-navigation">
         <button type="button" disabled={index === 0} onClick={() => move(-1)}>이전 카드</button>
@@ -107,6 +107,7 @@ function PostPreview({ layout, saved, path, card, onCard, dirty }: {
         {layout.hashtags && <p className="instagram-tags">{layout.hashtags}</p>}
       </div>
     </div>
+    {children}
   </aside>;
 }
 
@@ -122,22 +123,24 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
   const [options, setOptions] = useState<GenerationOptions>();
   const [permissionRevision, setPermissionRevision] = useState(0);
   const [provider, setProvider] = useState<'' | 'local' | 'openai'>('');
-  const [selected, setSelected] = useState<number[]>([]);
+  const [selected, setSelected] = useState<number[] | null>(null);
   const [run, setRun] = useState<GenerationRun>();
   const [consent, setConsent] = useState(false);
-  const [checks, setChecks] = useState<boolean[]>([]);
   const [reconfirm, setReconfirm] = useState(false);
+  const [fromSuggestion, setFromSuggestion] = useState(false);
   const [card, setCard] = useState(0);
-  const [review, setReview] = useState(false);
+  const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
   const edited = useRef(false);
   const dirty = JSON.stringify(layout) !== JSON.stringify(saved?.layout);
+  const useSuggestionPreview = !saved || fromSuggestion;
 
   useEffect(() => {
     const controller = new AbortController();
     void request<Inventory>(path, { signal: controller.signal }).then(value => {
+      if (controller.signal.aborted) return;
       setInventory(value);
       setLayout(current => {
         if (current && (edited.current || value.saved)) return current;
@@ -148,7 +151,6 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
         started.current = true;
       }
     }).catch(failure => { if (!controller.signal.aborted) setError(errorMessage(failure)); });
-    setChecks([]);
     return () => controller.abort();
   }, [path, request, documentRevision]);
 
@@ -172,7 +174,6 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
   function change(value: Layout) {
     edited.current = true;
     setLayout(value);
-    setChecks([]);
     setConsent(false);
   }
 
@@ -180,13 +181,14 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
     edited.current = false;
     setSaved(value);
     setLayout(value.layout);
-    setChecks([]);
     setReconfirm(false);
+    setFromSuggestion(false);
     setInventory(current => current ? { ...current, saved: value, outdated: [] } : current);
   }
 
   async function perform(action: () => Promise<void>) {
     setError('');
+    setMessage('');
     setBusy(true);
     try { await action(); }
     catch (failure) { setError(errorMessage(failure)); }
@@ -199,22 +201,30 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
       crop.right > 100 || crop.bottom > 100)) {
       throw new Error('자를 영역은 0~100% 안에서 가로와 세로를 각각 1% 이상으로 지정해 주세요.');
     }
-    const value = await request<Saved>(path, jsonRequest('PUT', { revision_id: saved?.revision_id ?? null, layout, reconfirm }));
+    const value = await request<Saved>(path, jsonRequest('PUT', {
+      revision_id: saved?.revision_id ?? null, layout, reconfirm, from_suggestion: fromSuggestion,
+    }));
     accept(value);
     return value;
   }
 
+  function downloadVersion() {
+    return !saved || dirty || fromSuggestion || reconfirm ? save() : Promise.resolve(saved);
+  }
+
   if (!layout || !inventory) return <section className="spaced-section">
     <h2>인스타그램 게시물 만들기</h2>
-    <p role="status">{inventory ? '교재 상세 JPG 또는 PNG 파일을 올리면 카드 편집을 시작할 수 있습니다.' : '상세 이미지 소재를 확인하고 있습니다.'}</p>
+    <p role="status">{!inventory || inventory.scanning ? '자료를 읽고 카드 이미지, 게시글 본문, 해시태그를 준비하고 있습니다.'
+      : '교재 상세 JPG 또는 PNG를 올리면 스캔한 내용을 바탕으로 게시물을 제안합니다.'}</p>
     <AlertModal message={error} />
   </section>;
 
   const sources = inventory.sources;
   const versions = new Set([...layout.cards, ...layout.books].map(item => item.version_id));
-  const evidence = options?.sources.filter(item => versions.has(item.version_id)) ?? [];
+  const evidence = options?.sources.filter(item => versions.has(item.version_id) || layout.scan_source_ids.includes(item.revision_id)) ?? [];
   const allowed = new Set(options?.external_source_ids ?? []);
-  const picked = selected.filter(id => evidence.some(item => item.revision_id === id) && (provider !== 'openai' || allowed.has(id)));
+  const picked = (selected ?? layout.scan_source_ids).filter(id => evidence.some(item => item.revision_id === id)
+    && (provider !== 'openai' || allowed.has(id)));
   const pending = run?.status === 'queued' || run?.status === 'running';
   const matching = run?.provider === provider && run?.base_revision_id === saved?.revision_id && !dirty && !inventory.outdated.length
     && run?.context.sources.length === picked.length && run.context.sources.every(item => picked.includes(item.revision_id));
@@ -231,13 +241,59 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
 
   return <section className="spaced-section" aria-labelledby="instagram-title">
     <h2 id="instagram-title">인스타그램 게시물 만들기</h2>
-    <p className="subtle">교재 상세 이미지에서 카드 소재를 골라 편집하고 게시글 본문과 해시태그를 함께 준비합니다.</p>
+    <p className="subtle">자료를 스캔해 카드 이미지, 게시글 본문, 해시태그를 함께 제안합니다. 제안을 그대로 내려받거나 편집할 수 있습니다.</p>
     <AlertModal title="인스타그램 게시물 작업" message={error} />
-    {!!inventory.outdated.length && <div className="status-message" role="status">
+    {inventory.scanning && <p role="status" className="subtle">새 자료를 읽고 게시물 제안을 갱신하고 있습니다.</p>}
+    {inventory.initial && <div className="actions">
+      {useSuggestionPreview && <span role="status">{inventory.suggestion_sources.length ? '스캔한 내용을 바탕으로 초안을 만들었습니다.'
+        : '읽을 수 있는 문구가 적어 이미지와 파일명으로 기본안을 만들었습니다.'}</span>}
+      {JSON.stringify(inventory.initial) !== JSON.stringify(layout) && <button type="button" disabled={busy}
+          onClick={() => {
+            if (!inventory.initial) return;
+            change(inventory.initial);
+            setFromSuggestion(true);
+            setSelected(null);
+            setCard(0);
+          }}>최신 스캔 제안으로 바꾸기</button>}
+      {!!inventory.suggestion_sources.length && useSuggestionPreview && <details>
+        <summary>제안에 사용한 원문</summary>
+        <ul className="plain-list">{inventory.suggestion_sources.map(item => <li key={item.revision_id}>
+          <a href={evidenceLink(item, 'instagram')}>{item.filename} · {item.text.slice(0, 72)}</a>
+        </li>)}</ul>
+      </details>}
+    </div>}
+    {!!inventory.outdated.length && !fromSuggestion && <div className="status-message" role="status">
       {inventory.outdated.map(issue => <p key={issue}>{issue}</p>)}
       <label className="check"><input type="checkbox" checked={reconfirm} onChange={event => setReconfirm(event.currentTarget.checked)} />현재 원문과 문구를 다시 대조했습니다</label>
     </div>}
     <div className="instagram-layout">
+      <PostPreview layout={layout} shown={useSuggestionPreview ? inventory.initial : saved?.layout ?? null}
+        imageBase={useSuggestionPreview ? (inventory.suggestion_id ? `${path}/suggestions/${inventory.suggestion_id}` : '')
+          : `${path}/cards/${saved?.revision_id}`} card={card} onCard={setCard}
+        dirty={useSuggestionPreview ? JSON.stringify(layout) !== JSON.stringify(inventory.initial) : dirty}>
+        <div className="actions instagram-downloads" role="group" aria-label="게시물 내려받기와 복사">
+          <button type="button" className="primary" disabled={busy} onClick={() => void perform(async () => {
+            const version = await downloadVersion();
+            const blob = await request<Blob>(`${path}/export`, jsonRequest('POST', { revision_id: version.revision_id }));
+            downloadBlob(blob, 'instagram-feed.zip');
+          })}>카드·본문·해시태그 ZIP</button>
+          <button type="button" disabled={busy || !layout.caption.trim()} onClick={() => void perform(async () => {
+            await navigator.clipboard.writeText(layout.caption);
+            setMessage('게시글 본문을 복사했습니다.');
+          })}>본문 복사</button>
+          <button type="button" disabled={busy || !layout.hashtags.trim()} onClick={() => void perform(async () => {
+            await navigator.clipboard.writeText(layout.hashtags);
+            setMessage('해시태그를 복사했습니다.');
+          })}>해시태그 복사</button>
+          <button type="button" disabled={busy} onClick={() => void perform(async () => {
+            const version = await downloadVersion();
+            const index = Math.min(card, version.layout.cards.length - 1);
+            const blob = await request<Blob>(`${path}/cards/${version.revision_id}/${index}.jpg?download=true`);
+            downloadBlob(blob, `instagram-${index + 1}.jpg`);
+          })}>현재 카드 JPG</button>
+        </div>
+        {message && <p className="subtle" role="status">{message}</p>}
+      </PostPreview>
       <div className="instagram-editor">
         <fieldset disabled={busy} className="instagram-fields">
           <legend>교재별 정보 확인</legend>
@@ -341,7 +397,7 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
             <label>사용할 AI<select value={provider} onChange={event => {
               setProvider(event.currentTarget.value as typeof provider);
               setConsent(false);
-              setSelected([]);
+              setSelected(null);
             }}>
               <option value="">AI 선택</option><option value="local">PC 로컬 모델(Qwen)</option><option value="openai">GPT</option>
             </select></label>
@@ -404,35 +460,7 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
           </div>}
         </details>
 
-        <details className="instagram-item" open={review} onToggle={event => setReview(event.currentTarget.open)}>
-          <summary>검토하고 내려받기</summary>
-          <div className="form-stack">
-            {inventory.checklist.map((item, index) => <label className="check" key={item}><input type="checkbox"
-              checked={!!checks[index]} onChange={event => {
-                const next = [...checks];
-                next[index] = event.currentTarget.checked;
-                setChecks(next);
-              }} />{item}</label>)}
-            <div className="actions">
-              <button type="button" className="primary" disabled={!saved || dirty || busy || !!inventory.outdated.length ||
-                !inventory.checklist.every((_, index) => checks[index])} onClick={() => void perform(async () => {
-                  const blob = await request<Blob>(`${path}/export`, jsonRequest('POST', { revision_id: saved?.revision_id, reviewed: true }));
-                  downloadBlob(blob, 'instagram-feed.zip');
-                })}>카드·본문·해시태그 ZIP</button>
-              <button type="button" disabled={!layout.caption.trim()} onClick={() => void perform(async () => {
-                await navigator.clipboard.writeText(layout.caption);
-              })}>본문 복사</button>
-              <button type="button" disabled={!layout.hashtags.trim()} onClick={() => void perform(async () => {
-                await navigator.clipboard.writeText(layout.hashtags);
-              })}>해시태그 복사</button>
-              {saved && !dirty && !inventory.outdated.length && <a className="button"
-                href={`${path}/cards/${saved.revision_id}/${Math.min(card, saved.layout.cards.length - 1)}.jpg`}
-                download={`instagram-${Math.min(card + 1, saved.layout.cards.length)}.jpg`}>현재 카드 JPG</a>}
-            </div>
-          </div>
-        </details>
       </div>
-      <PostPreview layout={layout} saved={saved} path={path} card={card} onCard={setCard} dirty={dirty} />
     </div>
   </section>;
 }

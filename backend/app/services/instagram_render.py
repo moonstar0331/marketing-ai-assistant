@@ -99,7 +99,7 @@ def _comparison(canvas, draw, books, path_for):
         draw.rounded_rectangle((x, y, x + width, y + row_height), 24, fill="white", outline="#d6e6da", width=2)
         _picture(canvas, path_for(book.version_id), book.crop, (x + 13, y + 13, width - 26, row_height - 155))
         _write(draw, book.title, (x + 18, y + row_height - 127), width - 36, 60, 28, True)
-        label = book.audience if book.reviewed else "교재 정보 확인 필요"
+        label = book.audience if book.reviewed else ""
         if book.reviewed and book.count is not None:
             label = " · ".join(part for part in (book.audience, f"어휘 {book.count:,}개") if part)
         _write(draw, label, (x + 18, y + row_height - 58), width - 36, 46, 23, fill=MINT)

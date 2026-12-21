@@ -1,9 +1,14 @@
 .instagram-layout {
   display: grid;
+  grid-template-areas: "editor preview";
   grid-template-columns: minmax(0, 1fr) minmax(18rem, 25rem);
   align-items: start;
   gap: var(--space-6);
 }
+
+.instagram-editor { grid-area: editor; }
+.instagram-preview { grid-area: preview; }
+.instagram-downloads { margin-block-start: var(--space-3); }
 
 .instagram-editor, .instagram-fields, .instagram-item > .form-stack {
   display: grid;
@@ -150,6 +155,7 @@
 
 @media (max-width: 52rem) {
   .instagram-layout {
+    grid-template-areas: "preview" "editor";
     grid-template-columns: minmax(0, 1fr);
   }
 

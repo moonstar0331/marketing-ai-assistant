@@ -10,6 +10,7 @@ class Edit(BaseModel):
     revision_id: int | None = Field(gt=0)
     layout: Layout
     reconfirm: bool = False
+    from_suggestion: bool = False
 
 
 class Generate(BaseModel):
@@ -20,7 +21,6 @@ class Generate(BaseModel):
 
 class Export(BaseModel):
     revision_id: int = Field(gt=0)
-    reviewed: bool
 
 
 def instagram_router(workspace: Instagram, access):
@@ -32,20 +32,25 @@ def instagram_router(workspace: Instagram, access):
 
     @router.put("")
     def save(campaign_id: str, data: Edit):
-        return workspace.save(campaign_id, data.revision_id, data.layout, data.reconfirm)
+        return workspace.save(campaign_id, data.revision_id, data.layout, data.reconfirm, data.from_suggestion)
 
     @router.post("/generation", status_code=201)
     def preview(campaign_id: str, data: Generate):
         return workspace.preview(campaign_id, data.revision_id, data.provider, data.source_ids)
 
     @router.get("/cards/{revision_id}/{index}.jpg")
-    def card(campaign_id: str, revision_id: int, index: int):
+    def card(campaign_id: str, revision_id: int, index: int, download: bool = False):
+        headers = {"Content-Disposition": f'attachment; filename="instagram-{index + 1:02d}.jpg"'} if download else {}
         return Response(workspace.card(campaign_id, revision_id, index), media_type="image/jpeg",
-                        headers={"Cache-Control": "no-store"})
+                        headers=headers)
+
+    @router.get("/suggestions/{suggestion_id}/{index}.jpg")
+    def suggestion_card(campaign_id: str, suggestion_id: str, index: int):
+        return Response(workspace.suggestion_card(campaign_id, suggestion_id, index), media_type="image/jpeg")
 
     @router.post("/export")
     def export(campaign_id: str, data: Export):
-        return Response(workspace.export(campaign_id, data.revision_id, data.reviewed), media_type="application/zip",
+        return Response(workspace.export(campaign_id, data.revision_id), media_type="application/zip",
                         headers={"Content-Disposition": 'attachment; filename="instagram-feed.zip"'})
 
     return router

@@ -1,6 +1,7 @@
 import json
 import re
 import unicodedata
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 
@@ -13,6 +14,7 @@ from app.services.channels import INSTAGRAM, INSTAGRAM_COPY, instagram_hashtags
 from app.services.drafts import Drafts
 from app.services.facts import active_evidence
 from app.services.instagram_render import render_card
+from app.services.press_requests import garbled_text
 from app.services.review_handoff import zip_outputs
 from app.services.search import SOURCE_ROWS, evidence_hit
 
@@ -26,8 +28,12 @@ COUNT = re.compile(r"(?<![\d,])(\d{1,3}(?:,\d{3})+|\d{2,5})\s*(?:개의?\s*(?:�
 TABLE_COUNT = re.compile(r"^\W*(\d{1,3}(?:,\d{3})+|\d{2,5})\s*(?:개|7H)(?=\s*[()（]|\s*$)", re.I)
 AUDIENCE = re.compile(r"((?:중등|고등|초등)(?:필수|심화))")
 AUDIENCE_RANGE = re.compile(r"([예메]비(?:중|고)|중[1-3]|고[1-3])\s*[~～]\s*((?:중|고)[1-3])")
-REVIEW = ("교재별 표기와 수치를 원문과 대조했습니다.", "카드 순서와 잘라낸 이미지 범위를 확인했습니다.",
-          "게시글 본문과 해시태그를 확인했습니다.")
+TOPICS = (
+    (r"국어.{0,3}어휘", "국어 어휘"), (r"영어.{0,3}(?:어휘|단어)", "영어 어휘"), (r"사고도구어", "사고도구어"),
+    (r"주제별어휘", "주제별 어휘"), (r"모의고사", "모의고사"), (r"문제유형|유형학습", "유형 학습"),
+    (r"문항별해설|상세해설|자세한해설", "문항 해설"), (r"개념정리", "개념 정리"), (r"워크북", "워크북"),
+    (r"미니북", "미니북"),
+)
 
 
 class Crop(BaseModel):
@@ -66,6 +72,7 @@ class Layout(BaseModel):
     books: list[Book] = Field(max_length=6)
     caption: str = Field(default="", max_length=1500)
     hashtags: str = Field(default="", max_length=250)
+    scan_source_ids: list[int] = Field(default_factory=list, max_length=10)
 
 
 def crop_from_box(box) -> Crop:
@@ -74,7 +81,7 @@ def crop_from_box(box) -> Crop:
 
 def _book_name(filename):
     name = unicodedata.normalize("NFC", Path(filename).stem)
-    return re.sub(r"(?:[_ -]\d{3,4}|\s*\(w\d{3,4}\))$", "", name, flags=re.I).strip()
+    return re.sub(r"(?:[_ -]\d{3,4}|\s*\(w\d{3,4}\))$", "", name, flags=re.I).strip() or name
 
 
 def _raw_line(row):
@@ -196,16 +203,73 @@ def _regions(rows, tall=True):
     return result
 
 
+def _suggestion(items, evidence):
+    chosen, references = [], {}
+    for row in evidence:
+        line = re.sub(r"\s+", "", _raw_line(row))
+        if "\t" in row["text"] or garbled_text(row["text"], row["method"]):
+            continue
+        chosen.append((line, row))
+    topics = []
+    for pattern, topic in TOPICS:
+        match = next((row for line, row in chosen if re.search(pattern, line)), None)
+        if match:
+            topics.append(topic)
+            references[match["revision_id"]] = match
+
+    primary = items[0]
+    books = [item["book"] for item in items]
+    possible_series = {re.sub(r"\s+(?:중등|고등|초등)\s+(?:필수|심화)$", "", book.title) for book in books}
+    title = next(iter(possible_series)) if len(possible_series) == 1 else "교재별 학습 구성"
+    book_label = title if len(books) > 1 else books[0].title
+    focus = [topic for topic in topics if topic not in {"워크북", "미니북"}][:3]
+    feature = ", ".join(focus)
+    cards = [Card(role="cover", version_id=primary["id"], crop=primary["regions"]["cover"]["crop"],
+                  title=book_label, text=f"주요 학습 주제는 {feature}입니다." if feature else "표지와 학습 구성을 카드에서 살펴보세요.")]
+    if len(books) > 1:
+        source = next((item for item in items if item["regions"]["comparison"]["evidence_id"]), primary)
+        cards.append(Card(role="comparison", version_id=source["id"], crop=source["regions"]["comparison"]["crop"],
+                          title="교재별 구성 한눈에 보기", text="각 교재의 표지와 학습 구성을 비교해 보세요."))
+    for role, card_title, description in (
+        ("example", "본문에서 미리 보는 학습", "실제 교재의 본문 예시를 확인해 보세요."),
+        ("supplement", "함께 살펴보는 부록", "워크북·미니북 등 원문에 표시된 부록 구성을 살펴보세요."),
+    ):
+        source = next((item for item in items if item["regions"][role]["evidence_id"]), None)
+        if source:
+            ref = source["regions"][role]["evidence_id"]
+            references[ref] = next(row for row in source["evidence"] if row["revision_id"] == ref)
+            if role == "supplement":
+                extras = [topic for topic in ("워크북", "미니북") if topic in topics]
+                description = f"{'·'.join(extras)} 구성을 살펴보세요." if extras else "교재와 함께 안내된 부록의 구성을 확인해 보세요."
+            cards.append(Card(role=role, version_id=source["id"], crop=source["regions"][role]["crop"],
+                              title=card_title, text=description))
+    lead = f"『{book_label}』를 소개합니다." if book_label != "교재별 학습 구성" else "교재별 학습 구성을 소개합니다."
+    detail = f"주요 학습 주제는 {feature}입니다. 카드에서 교재 구성을 살펴보세요." if feature else "카드를 넘겨 교재의 표지와 구성을 확인해 보세요."
+    closing = []
+    if any(card.role == "example" for card in cards):
+        closing.append("본문 예시에서 실제 학습 페이지를 확인할 수 있어요.")
+    if any(card.role == "supplement" for card in cards):
+        closing.append("교재와 함께 제공되는 부록 구성도 확인해 보세요.")
+    caption = "\n\n".join(part for part in (lead, detail, " ".join(closing)) if part)
+    specific_tags = [re.sub(r"[^\w가-힣]", "", title)] if book_label != "교재별 학습 구성" else []
+    tags = instagram_hashtags(" ".join([*specific_tags, *(topic.replace(" ", "") for topic in topics), "교재소개", "학습자료", "교재정보"]))
+    linked = list(references.values())[:10]
+    return Layout(cards=cards, books=books, caption=caption, hashtags=" ".join(tags.split()[:5]),
+                  scan_source_ids=[item["revision_id"] for item in linked]), linked
+
+
 class Instagram:
     def __init__(self, documents: Documents, drafts: Drafts, generation):
         self.documents, self.drafts, self.generation = documents, drafts, generation
         self.database = documents.database
 
-    def _sources(self, db, campaign_id):
+    def _versions(self, db, campaign_id):
         if not db.execute("SELECT 1 FROM campaigns WHERE id = ? AND deleted_at IS NULL", (campaign_id,)).fetchone():
             raise KeyError(campaign_id)
-        return {version["id"]: version for group in self.documents.list(campaign_id, db) for version in group["versions"]
-                if version["active"] and version["format"] in {"jpeg", "png"}}
+        return [version for group in self.documents.list(campaign_id, db) for version in group["versions"] if version["active"]]
+
+    def _sources(self, db, campaign_id):
+        return {version["id"]: version for version in self._versions(db, campaign_id) if version["format"] in {"jpeg", "png"}}
 
     @staticmethod
     def _draft(db, campaign_id):
@@ -236,41 +300,49 @@ class Instagram:
 
     def inventory(self, campaign_id):
         with connection(self.database) as db:
-            sources = self._sources(db, campaign_id)
-            rows = {version_id: [] for version_id in sources}
-            for row in db.execute(SOURCE_ROWS + " AND d.campaign_id = ? AND v.id = d.active_version_id ORDER BY r.id",
-                                  (campaign_id,)):
-                if row["version_id"] in rows:
-                    rows[row["version_id"]].append(evidence_hit(row))
-            items = []
-            for source in sources.values():
-                try:
-                    with Image.open(self._path(source)) as image:
-                        width, height = image.size
-                        if image.getexif().get(274) in {5, 6, 7, 8}:
-                            width, height = height, width
-                except (Conflict, OSError, ValueError):
-                    continue
-                evidence = rows[source["id"]]
-                regions = _regions(evidence, tall=height > width * 3)
-                book = _reading(source, evidence)
-                book.crop = Crop.model_validate(regions["cover"]["crop"])
-                items.append({"id": source["id"], "filename": source["filename"], "width": width, "height": height,
-                              "approved": source["approved"], "book": book, "regions": regions, "evidence": evidence})
-            items.sort(key=lambda item: (-item["width"], item["filename"]))
-            preferred = {}
-            for source in items:
-                preferred.setdefault(_book_name(source["filename"]).casefold(), source)
-            books = [item["book"] for item in list(preferred.values())[:6]]
-            initial = None
-            if items:
-                first = items[0]
-                initial = Layout(books=books, cards=[Card(role=role, version_id=first["id"], title=title, text="",
-                                                        crop=first["regions"][role]["crop"]) for role, title in ROLES.items()])
-            saved = self._saved(db, self._draft(db, campaign_id))
-            stale = self._checklist(db, campaign_id, saved, sources, export=False)
-            return {"sources": items, "initial": initial, "saved": saved,
-                    "outdated": stale, "checklist": REVIEW}
+            return self._inventory(db, campaign_id)
+
+    def _inventory(self, db, campaign_id):
+        versions = self._versions(db, campaign_id)
+        sources = {version["id"]: version for version in versions if version["format"] in {"jpeg", "png"}}
+        scanning = bool(sources) and any(version["status"] in {"queued", "running"} for version in versions)
+        rows = {version_id: [] for version_id in sources}
+        all_evidence = []
+        for row in self._evidence(db, campaign_id):
+            item = evidence_hit(row)
+            all_evidence.append(item)
+            if row["version_id"] in rows:
+                rows[row["version_id"]].append(item)
+        items = []
+        for source in sources.values():
+            try:
+                with Image.open(self._path(source)) as image:
+                    width, height = image.size
+                    if image.getexif().get(274) in {5, 6, 7, 8}:
+                        width, height = height, width
+            except (Conflict, OSError, ValueError):
+                continue
+            evidence = rows[source["id"]]
+            regions = _regions(evidence, tall=height > width * 3)
+            book = _reading(source, evidence)
+            book.crop = Crop.model_validate(regions["cover"]["crop"])
+            items.append({"id": source["id"], "filename": source["filename"], "width": width, "height": height,
+                          "approved": source["approved"], "book": book, "regions": regions, "evidence": evidence})
+        items.sort(key=lambda item: (-item["width"], item["filename"]))
+        preferred = {}
+        for source in items:
+            preferred.setdefault(_book_name(source["filename"]).casefold(), source)
+        initial, suggestion_id, evidence = None, None, []
+        if items and not scanning:
+            selected = list(preferred.values())[:6]
+            image_ids = {item["id"] for item in selected}
+            initial, evidence = _suggestion(selected, [row for row in all_evidence
+                                                       if row["version_id"] in image_ids or row["version_id"] not in sources])
+            suggestion_id = sha256(initial.model_dump_json().encode()).hexdigest()
+        saved = self._saved(db, self._draft(db, campaign_id))
+        stale = self._checklist(db, campaign_id, saved, sources, export=False)
+        return {"sources": items, "initial": initial, "saved": saved,
+                "outdated": stale, "scanning": scanning, "suggestion_id": suggestion_id, "suggestion_sources": evidence}
 
     def _checklist(self, db, campaign_id, saved, sources, *, export):
         if not saved:
@@ -278,17 +350,17 @@ class Instagram:
         layout, issues = saved["layout"], []
         if {item.version_id for item in [*layout.cards, *layout.books]} - sources.keys():
             issues.append("원본이 교체되거나 삭제되었습니다. 영향을 받은 카드와 교재에서 이미지를 다시 선택해 주세요.")
-        if layout.books:
+        if layout.books or layout.scan_source_ids:
             active = {row["revision_id"]: row["version_id"] for row in self._evidence(db, campaign_id)}
             if any(active.get(key) != book.version_id for book in layout.books for key in book.evidence_ids):
                 issues.append("교재 정보의 발췌가 변경되었습니다. 원문을 다시 선택하고 교재 정보를 확인해 주세요.")
+            if set(layout.scan_source_ids) - active.keys():
+                issues.append("스캔 제안에 사용한 발췌가 변경되었습니다. 최신 제안이나 현재 원문을 확인해 주세요.")
         if set(saved["source_ids"]) - {source["revision_id"] for source in active_evidence(db, campaign_id)}:
             issues.append("문구 제안의 승인 근거가 변경되었습니다. 문구와 원문을 다시 대조해 주세요.")
         if export:
             if not all(card.title.strip() for card in layout.cards) or not layout.caption.strip():
                 issues.append("각 카드의 제목과 게시글 본문을 입력해 주세요.")
-            if any(not book.title.strip() or not book.reviewed for book in layout.books):
-                issues.append("교재 제목·대상·어휘 수를 확인하고 교재별 확인을 표시해 주세요.")
             if any(card.role == "comparison" for card in layout.cards) and not layout.books:
                 issues.append("비교 카드에 사용할 교재를 선택해 주세요.")
             if not 3 <= len(instagram_hashtags(layout.hashtags).split()) <= 5:
@@ -297,9 +369,9 @@ class Instagram:
 
     @staticmethod
     def _evidence(db, campaign_id):
-        return db.execute(SOURCE_ROWS + " AND d.campaign_id = ? AND v.id = d.active_version_id", (campaign_id,))
+        return db.execute(SOURCE_ROWS + " AND d.campaign_id = ? AND v.id = d.active_version_id ORDER BY r.id", (campaign_id,))
 
-    def save(self, campaign_id, expected, layout, reconfirm=False):
+    def save(self, campaign_id, expected, layout, reconfirm=False, from_suggestion=False):
         layout.hashtags = instagram_hashtags(layout.hashtags)
         with transaction(self.database) as db:
             sources = self._sources(db, campaign_id)
@@ -307,12 +379,14 @@ class Instagram:
             if (draft["current_revision_id"] if draft else None) != expected:
                 raise Conflict("다른 화면에서 편집본이 변경되었습니다. 최신 저장본을 다시 열어 주세요.")
             current = self._saved(db, draft)
-            citations = current["citations"] if current else []
-            source_ids = current["source_ids"] if current else []
+            citations = current["citations"] if current and not from_suggestion else []
+            source_ids = current["source_ids"] if current and not from_suggestion else []
             if reconfirm:
                 active = {source["revision_id"] for source in active_evidence(db, campaign_id)}
                 citations = [item for item in citations if item in active]
                 source_ids = [item for item in source_ids if item in active]
+                scan_ids = {row["revision_id"] for row in self._evidence(db, campaign_id)}
+                layout.scan_source_ids = [item for item in layout.scan_source_ids if item in scan_ids]
             issues = self._checklist(db, campaign_id, {"layout": layout, "source_ids": source_ids}, sources, export=False)
             if issues:
                 raise Conflict(" ".join(issues))
@@ -341,14 +415,24 @@ class Instagram:
     def card(self, campaign_id, expected, index):
         with connection(self.database) as db:
             saved, sources = self._output(db, campaign_id, expected)
-            layout = saved["layout"]
-            if not 0 <= index < len(layout.cards):
-                raise KeyError(index)
-            card = layout.cards[index]
-            required = {card.version_id, *(book.version_id for book in layout.books if card.role == "comparison")}
-            if required - sources.keys():
-                raise Conflict("이 카드에서 사용하는 원본이 바뀌었습니다. 이미지를 다시 선택해 주세요.")
-            return render_card(layout, index, lambda key: self._path(sources[key]))
+            return self._render(saved["layout"], index, sources)
+
+    def suggestion_card(self, campaign_id, suggestion_id, index):
+        with connection(self.database) as db:
+            db.execute("BEGIN")
+            inventory = self._inventory(db, campaign_id)
+            if inventory["suggestion_id"] != suggestion_id:
+                raise Conflict("스캔 제안이 변경되었습니다. 새 미리보기를 열어 주세요.")
+            return self._render(inventory["initial"], index, self._sources(db, campaign_id))
+
+    def _render(self, layout, index, sources):
+        if not 0 <= index < len(layout.cards):
+            raise KeyError(index)
+        card = layout.cards[index]
+        required = {card.version_id, *(book.version_id for book in layout.books if card.role == "comparison")}
+        if required - sources.keys():
+            raise Conflict("이 카드에서 사용하는 원본이 바뀌었습니다. 이미지를 다시 선택해 주세요.")
+        return render_card(layout, index, lambda key: self._path(sources[key]))
 
     def _export_ready(self, campaign_id, expected):
         with connection(self.database) as db:
@@ -359,16 +443,13 @@ class Instagram:
                 raise Conflict(" ".join(issues))
             return saved["layout"], sources
 
-    def export(self, campaign_id, expected, reviewed):
-        if not reviewed:
-            raise Conflict("내려받기 전에 게시물 검토 목록을 확인해 주세요.")
+    def export(self, campaign_id, expected):
         layout, sources = self._export_ready(campaign_id, expected)
         output = {f"{index + 1:02d}-{card.role}.jpg": render_card(layout, index, lambda key: self._path(sources[key]))
                   for index, card in enumerate(layout.cards)}
         self._export_ready(campaign_id, expected)
         output.update({"게시글 본문.txt": layout.caption.encode("utf-8"),
-                       "해시태그.txt": layout.hashtags.encode("utf-8"),
-                       "검토 목록.txt": ("\n".join(f"[확인] {item}" for item in REVIEW) + "\n").encode("utf-8")})
+                       "해시태그.txt": layout.hashtags.encode("utf-8")})
         return zip_outputs(output)
 
     def preview(self, campaign_id, expected, provider, source_ids):
@@ -378,8 +459,9 @@ class Instagram:
             if issues:
                 raise Conflict(" ".join(issues))
             layout = saved["layout"]
+            image_ids = {item.version_id for item in [*layout.books, *layout.cards]}
             eligible = {row["revision_id"] for row in active_evidence(db, campaign_id)
-                        if row["version_id"] in {item.version_id for item in [*layout.books, *layout.cards]}}
+                        if row["version_id"] in image_ids or row["revision_id"] in layout.scan_source_ids}
             if set(source_ids) - eligible:
                 raise Conflict("카드 또는 교재에 사용 중인 이미지에서 승인된 발췌를 골라 주세요.")
             roles = ", ".join(f"{index}번 {ROLES[card.role]}" for index, card in enumerate(layout.cards, 1))
