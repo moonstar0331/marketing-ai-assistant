@@ -14,7 +14,7 @@ from PIL import Image
 from app.api.sessions import Sessions
 from app.config import Settings
 from app.main import create_app
-from app.services.instagram import _reading
+from app.services.instagram import Crop, _fil_vocabulary_regions, _reading, _regions, _suggestion
 
 ORIGIN = "http://127.0.0.1:8765"
 
@@ -121,6 +121,28 @@ class InstagramTests(unittest.TestCase):
             self.assertEqual((reading.count, reading.evidence_ids, reading.reviewed), (expected, evidence, False))
         reading = _reading({"id": "v", "filename": "필국어-고등필수_940.jpg"}, rows[3:4])
         self.assertIsNone(reading.count)
+
+    def test_series_layout_orders_the_covers_and_selects_both_supplement_regions(self):
+        items, evidence = [], []
+        for index, level in enumerate(("고등필수", "중등심화", "중등필수")):
+            rows = [{**value, "revision_id": index * 100 + number}
+                    for number, value in enumerate([*comparison_lines(), block("이 투 스 북", [.3, .09, .4, .10])], 1)]
+            asset = {"id": str(index), "filename": f"필국어-{level}_940.jpg", "evidence": rows}
+            regions = _regions(rows)
+            book = _reading(asset, rows)
+            _fil_vocabulary_regions(asset, book, regions, 940, 11300, rows)
+            book.crop = Crop.model_validate(regions["cover"]["crop"])
+            items.append({**asset, "book": book, "regions": regions})
+            evidence.extend(rows)
+        layout, _ = _suggestion(items, evidence)
+        self.assertEqual((layout.series_title, layout.publisher), ("필 국어 어휘", "이투스북"))
+        self.assertEqual([book.version_id for book in layout.books], ["2", "1", "0"])
+        self.assertTrue(all(book.cutout and not book.reviewed for book in layout.books))
+        self.assertEqual(layout.cards[0].version_id, "2")
+        supplement = layout.cards[-1]
+        self.assertEqual(supplement.role, "supplement")
+        self.assertIsNotNone(supplement.secondary_crop)
+        self.assertLess(supplement.crop.bottom, supplement.secondary_crop.top)
 
     def test_scan_proposes_images_caption_and_tags_and_downloads_without_review(self):
         self.pause_scan = True

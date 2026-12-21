@@ -3,15 +3,18 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from app.db.documents import Conflict
 from app.ingestion.formats import oriented_image
 
 WIDTH, HEIGHT = 1080, 1350
-INK, MINT, PAPER = "#143831", "#12664c", "#f4f8f4"
-LOGO = Path(__file__).resolve().parents[1] / "assets" / "press-request-logo.png"
-LABELS = {"cover": "교재 소개", "comparison": "교재 비교", "example": "학습 예시", "supplement": "워크북·부록"}
+INK, BLUE, PAPER = "#13294c", "#144b8c", "#f0f7fe"
+TABS = {"comparison": "교재별\n학습 구성", "example": "주제별\n본문 예시", "supplement": "워크북·미니북\n반복 학습"}
+BOOK_COLORS = (("#e2eefb", "#bfd9f4", "#164984"), ("#f0e5f4", "#dbc0e9", "#66367c"),
+               ("#fceae7", "#f6c9c6", "#9b293c"))
+# The series' long detail sheet shares these physical cover edges across its editions and resolutions.
+DETAIL_COVER = ((26.1, 4.24), (29.1, 4.12), (74.0, 4.47), (74.0, 9.41), (29.1, 9.89), (26.1, 9.65))
 
 
 @lru_cache(maxsize=32)
@@ -46,15 +49,18 @@ def _wrap(draw, text, font, width):
     return lines
 
 
-def _write(draw, text, xy, width, height, size, bold=False, fill=INK):
+def _write(draw, text, xy, width, height, size, bold=False, fill=INK, *, center=False, minimum=16):
+    if not text.strip():
+        return
     x, y = xy
-    for step in range(size, 15, -2):
+    for step in range(size, minimum - 1, -2):
         font = _font(step, bold)
-        lines = _wrap(draw, " ".join(text.split()), font, width)
-        line_height = round(step * 1.37)
+        lines = _wrap(draw, "\n".join(" ".join(line.split()) for line in text.splitlines() if line.strip()), font, width)
+        line_height = round(step * 1.23)
         if len(lines) * line_height <= height:
             for index, line in enumerate(lines):
-                draw.text((x, y + index * line_height), line, font=font, fill=fill, anchor="lt")
+                left = x + (width - draw.textlength(line, font=font)) / 2 if center else x
+                draw.text((left, y + index * line_height), line, font=font, fill=fill, anchor="lt")
             return
     raise Conflict("카드에 문구가 모두 들어가지 않습니다. 제목이나 설명을 조금 줄여 주세요.")
 
@@ -62,10 +68,11 @@ def _write(draw, text, xy, width, height, size, bold=False, fill=INK):
 def _paste(canvas, fragment, rectangle):
     x, y, w, h = rectangle
     photo = ImageOps.contain(fragment, (w, h), Image.Resampling.LANCZOS)
-    canvas.paste(photo, (x + (w - photo.width) // 2, y + (h - photo.height) // 2))
+    xy = (x + (w - photo.width) // 2, y + (h - photo.height) // 2)
+    canvas.paste(photo, xy, photo.getchannel("A") if photo.mode == "RGBA" else None)
 
 
-def _picture(canvas, source, crop, rectangle, *, spread=False):
+def _fragment(source, crop, *, cutout=False):
     try:
         with oriented_image(source) as image:
             box = (round(image.width * crop.left / 100), round(image.height * crop.top / 100),
@@ -73,61 +80,145 @@ def _picture(canvas, source, crop, rectangle, *, spread=False):
             if box[2] <= box[0] or box[3] <= box[1]:
                 raise Conflict("선택한 이미지 영역이 너무 작습니다. 더 넓은 영역을 선택해 주세요.")
             fragment = image.crop(box)
-            if spread and fragment.height > fragment.width * 1.65:
-                x, y, w, h = rectangle
-                half_height, col_width = fragment.height // 2, (w - 18) // 2
-                _paste(canvas, fragment.crop((0, 0, fragment.width, half_height)), (x, y, col_width, h))
-                _paste(canvas, fragment.crop((0, half_height, fragment.width, fragment.height)),
-                       (x + col_width + 18, y, col_width, h))
-            else:
-                _paste(canvas, fragment, rectangle)
+            if (cutout and image.height > image.width * 8
+                    and all(crop.left <= x <= crop.right and crop.top <= y <= crop.bottom for x, y in DETAIL_COVER)):
+                mask = Image.new("L", fragment.size)
+                points = [(round(image.width * x / 100) - box[0], round(image.height * y / 100) - box[1])
+                          for x, y in DETAIL_COVER]
+                ImageDraw.Draw(mask).polygon(points, fill=255)
+                bounds = mask.getbbox()
+                fragment.putalpha(mask.filter(ImageFilter.GaussianBlur(.65)))
+                fragment = fragment.crop(bounds)
+            return fragment
     except OSError as error:
         raise Conflict("선택한 이미지를 열 수 없습니다. 원본 파일을 확인해 주세요.") from error
 
 
-def _comparison(canvas, draw, books, path_for):
+@lru_cache(maxsize=2)
+def _background(hero):
+    canvas = Image.new("RGB", (WIDTH, HEIGHT))
+    draw = ImageDraw.Draw(canvas)
+    top, bottom = ((59, 46, 193), (12, 52, 123)) if hero else ((15, 93, 173), (20, 54, 139))
+    for y in range(HEIGHT):
+        t = y / (HEIGHT - 1)
+        draw.line((0, y, WIDTH, y), fill=tuple(round(a + (b - a) * t) for a, b in zip(top, bottom)))
+    if hero:
+        glow = Image.new("L", (WIDTH, HEIGHT))
+        ImageDraw.Draw(glow).ellipse((-780, 235, 560, 1710), fill=242)
+        canvas.paste("#00b5d4", (0, 0, WIDTH, HEIGHT), glow.filter(ImageFilter.GaussianBlur(190)))
+    return canvas
+
+
+def _hero(canvas, draw, layout, card, path_for):
+    book = next((item for item in layout.books if item.version_id == card.version_id), None)
+    if layout.kicker:
+        draw.rounded_rectangle((287, 72, 793, 148), radius=38, fill="#a6e5f9")
+        _write(draw, layout.kicker, (303, 92), 474, 48, 37, True, "#143f73", center=True)
+    _write(draw, card.title, (56, 208), 968, 290, 111, True, "#fff1b4", center=True)
+    _write(draw, card.text, (85, 523), 910, 96, 34, True, "white", center=True)
+    photo = _fragment(path_for(card.version_id), card.crop, cutout=bool(book and book.cutout))
+    if photo.mode == "RGBA":
+        _paste(canvas, photo, (146, 630, 788, 870))
+    else:
+        _paste(canvas, photo, (108, 640, 864, 690))
+
+
+def _comparison(canvas, draw, layout, path_for):
+    books = layout.books
     columns = min(len(books), 3)
     if not columns:
-        _write(draw, "비교할 교재를 선택해 주세요.", (90, 620), 900, 70, 32)
+        _write(draw, "비교할 교재를 선택해 주세요.", (100, 640), 880, 70, 32, center=True)
         return
-    row_height = 438 if len(books) <= 3 else 348
-    width = (906 - 18 * (columns - 1)) // columns
-    offset = 385 if len(books) <= 3 else 340
+    compact = len(books) > 3
+    row_height = 319 if compact else 641
+    width = (878 - 24 * (columns - 1)) // columns
     for index, book in enumerate(books):
         col, row = index % columns, index // columns
-        x, y = 87 + col * (width + 18), offset + row * (row_height + 12)
-        draw.rounded_rectangle((x, y, x + width, y + row_height), 24, fill="white", outline="#d6e6da", width=2)
-        _picture(canvas, path_for(book.version_id), book.crop, (x + 13, y + 13, width - 26, row_height - 155))
-        _write(draw, book.title, (x + 18, y + row_height - 127), width - 36, 60, 28, True)
-        label = book.audience if book.reviewed else ""
-        if book.reviewed and book.count is not None:
-            label = " · ".join(part for part in (book.audience, f"어휘 {book.count:,}개") if part)
-        _write(draw, label, (x + 18, y + row_height - 58), width - 36, 46, 23, fill=MINT)
+        x, y = 101 + col * (width + 24), (578 if compact else 582) + row * row_height
+        wash, band, ink = BOOK_COLORS[index % len(BOOK_COLORS)]
+        photo_height = 149 if compact else 295
+        _paste(canvas, _fragment(path_for(book.version_id), book.crop, cutout=book.cutout),
+               (x + 16, y, width - 32, photo_height))
+        display_name = book.title
+        prefix = layout.series_title.strip()
+        if prefix and display_name.startswith(prefix) and display_name[len(prefix):].strip():
+            display_name = display_name[len(prefix):].strip()
+        _write(draw, display_name, (x + 6, y + photo_height + 19), width - 12, 56 if compact else 75,
+               33 if compact else 37, True, ink, center=True)
+        count = book.count if book.reviewed else None
+        audience = book.audience if book.reviewed else ""
+        description = book.description.strip()
+        if count is not None or audience or description:
+            label_y = y + photo_height + (77 if compact else 102)
+            draw.rounded_rectangle((x + 5, label_y, x + width - 5, label_y + (89 if compact else 171)), 16, fill=wash)
+            if count is not None:
+                draw.rounded_rectangle((x + 5, label_y, x + width - 5, label_y + (31 if compact else 58)), 12, fill=band)
+                _write(draw, f"{count:,}개", (x + 9, label_y + 6), width - 18, 33 if compact else 52,
+                       24 if compact else 36, True, ink, center=True)
+            detail = audience or description
+            if audience and description and not compact:
+                detail += f"\n{description}"
+            detail_y = label_y + ((35 if compact else 72) if count is not None else (13 if compact else 44))
+            _write(draw, detail, (x + 13, detail_y), width - 26, 65 if compact else 94,
+                   20 if compact else 26, False, ink, center=True, minimum=12)
+
+
+def _interior(canvas, draw, layout, card, path_for):
+    if layout.series_title == "필 국어 어휘" and any(book.cutout for book in layout.books):
+        _write(draw, "필", (221, 69), 168, 193, 162, True, "#a1dfff")
+        _write(draw, layout.kicker, (386, 87), 460, 47, 35, False, "#b4defb")
+        _write(draw, "국어어휘", (381, 140), 482, 136, 112, True, "white")
+    else:
+        _write(draw, layout.kicker, (75, 84), 930, 55, 30, False, "#a8ddff", center=True)
+        _write(draw, layout.series_title or (layout.books[0].title if layout.books else card.title),
+               (60, 141), 960, 140, 104, True, "white", center=True)
+    roles = [role for role in TABS if any(item.role == role for item in layout.cards)]
+    width = 924 // len(roles)
+    for position, role in enumerate(roles):
+        x = 78 + position * width
+        active = role == card.role
+        y = 307 if active else 332
+        draw.rounded_rectangle((x, y, x + width - 3, 469), 30, fill=PAPER if active else "#073874")
+        _write(draw, TABS[role], (x + 11, y + 19), width - 24, 88, 32, active,
+               BLUE if active else "#eef8ff", center=True)
+    draw.rounded_rectangle((78, 441, 1002, 1220), 34, fill=PAPER)
+    _write(draw, card.title, (105, 472), 870, 67, 50, True, center=True)
+    _write(draw, card.text, (118, 542 if card.role != "comparison" else 530), 844,
+           75 if card.role != "comparison" else 53, 32, center=True)
+    if card.role == "comparison":
+        _comparison(canvas, draw, layout, path_for)
+    else:
+        source = path_for(card.version_id)
+        fragment = _fragment(source, card.crop)
+        if card.role == "supplement" and card.secondary_crop:
+            for idx, (photo, label, description, ink) in enumerate((
+                (fragment, "워크북", "배운 어휘를 다시 확인해 보세요.", "#6552b5"),
+                (_fragment(source, card.secondary_crop), "미니북", "뜻과 예문을 펼쳐 복습해 보세요.", "#2379b7"),
+            )):
+                y = 621 + idx * 293
+                _paste(canvas, photo, (105, y, 462, 270))
+                _write(draw, label, (599, y + 67), 345, 58, 43, True, ink)
+                draw.line((599, y + 131, 933, y + 131), fill="#c9dbef", width=2)
+                _write(draw, description, (599, y + 147), 332, 90, 29)
+        else:
+            draw.rounded_rectangle((104, 621, 976, 1186), 24, fill="white")
+            if card.role == "supplement" and fragment.height > fragment.width * 1.65:
+                split = fragment.height // 2
+                _paste(canvas, fragment.crop((0, 0, fragment.width, split)), (117, 632, 410, 543))
+                _paste(canvas, fragment.crop((0, split, fragment.width, fragment.height)), (553, 632, 410, 543))
+            else:
+                _paste(canvas, fragment, (117, 632, 846, 543))
+    _write(draw, layout.publisher, (110, 1264), 860, 51, 33, True, "white", center=True)
 
 
 def render_card(layout, index, path_for):
     card = layout.cards[index]
-    canvas = Image.new("RGB", (WIDTH, HEIGHT), PAPER)
+    canvas = _background(card.role == "cover").copy()
     draw = ImageDraw.Draw(canvas)
-    draw.rectangle((0, 0, WIDTH, 17), fill=MINT)
-    if card.title.strip() != LABELS[card.role]:
-        _write(draw, LABELS[card.role], (78, 66), 900, 52, 33, True, MINT)
-    _write(draw, card.title, (78, 139), 924, 138, 65, True)
-    _write(draw, card.text, (79, 283), 924, 63 if card.role == "comparison" else 118, 32)
-    if card.role == "comparison":
-        _comparison(canvas, draw, layout.books, path_for)
-        table_y = 859 if len(layout.books) <= 3 else 1085
-        if layout.books:
-            _picture(canvas, path_for(card.version_id), card.crop, (90, table_y, 900, 1179 - table_y))
+    if card.role == "cover":
+        _hero(canvas, draw, layout, card, path_for)
     else:
-        draw.rounded_rectangle((76, 429, 1004, 1159), 36, fill="white", outline="#d6e6da", width=3)
-        _picture(canvas, path_for(card.version_id), card.crop, (103, 452, 874, 684), spread=card.role == "supplement")
-    draw.line((80, 1210, 1000, 1210), fill="#b7cec0", width=2)
-    if LOGO.is_file():
-        with Image.open(LOGO) as source:
-            logo = ImageOps.contain(source.convert("RGBA"), (184, 60), Image.Resampling.LANCZOS)
-            canvas.paste(logo, (79, 1237), logo)
-    _write(draw, f"{index + 1:02d} / {len(layout.cards):02d}", (858, 1242), 145, 42, 28, True, MINT)
+        _interior(canvas, draw, layout, card, path_for)
     output = io.BytesIO()
     canvas.save(output, format="JPEG", quality=92, subsampling=0, optimize=True)
     return output.getvalue()

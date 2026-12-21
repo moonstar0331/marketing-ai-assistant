@@ -53,6 +53,7 @@ class Card(BaseModel):
     role: Role
     version_id: str = Field(min_length=1, max_length=60)
     crop: Crop
+    secondary_crop: Crop | None = None
     title: str = Field(max_length=54)
     text: str = Field(max_length=130)
 
@@ -65,6 +66,8 @@ class Book(BaseModel):
     count: int | None = Field(default=None, ge=1, le=99999)
     evidence_ids: list[int] = Field(default_factory=list, max_length=6)
     reviewed: bool = False
+    cutout: bool = False
+    description: str = Field(default="", max_length=65)
 
 
 class Layout(BaseModel):
@@ -73,6 +76,9 @@ class Layout(BaseModel):
     caption: str = Field(default="", max_length=1500)
     hashtags: str = Field(default="", max_length=250)
     scan_source_ids: list[int] = Field(default_factory=list, max_length=10)
+    series_title: str = Field(default="", max_length=54)
+    kicker: str = Field(default="", max_length=40)
+    publisher: str = Field(default="", max_length=30)
 
 
 def crop_from_box(box) -> Crop:
@@ -203,6 +209,37 @@ def _regions(rows, tall=True):
     return result
 
 
+def _fil_vocabulary_regions(source, book, regions, width, height, evidence):
+    # The design files for this series use the same artwork grid at both upload resolutions.
+    if (not 11.7 * width <= height <= 12.4 * width
+            or not re.fullmatch(r"필\s*국어(?:\s*어휘)?[-_ ]+(?:중등\s*(?:필수|심화)|고등\s*필수)", _book_name(source["filename"]))):
+        return
+    book.title = re.sub(r"^필\s*국어(?:\s*어휘)?", "필 국어 어휘", book.title)
+    book.cutout = True
+    upper = "고등" in book.title
+    if book.title.endswith("중등 필수"):
+        book.description = "중등 교과서 어휘"
+    elif book.title.endswith("중등 심화"):
+        book.description = "교과서·학력평가 기출 어휘"
+    else:
+        book.description = "교과서·수능·모의평가 기출 어휘"
+    offsets = {
+        "cover": (25.5, 4, 74.8, 10.05),
+        "example": (7, 42.6 if upper else 43.7, 94, 47.9 if upper else 48.9),
+        "supplement": (7, 67.6 if upper else 70.0, 92, 71.8 if upper else 74.4),
+    }
+    for role, box in offsets.items():
+        regions[role]["crop"] = crop_from_box(box).model_dump()
+        if role != "cover":
+            located = next((row for row in evidence if row["locator"].get("box")
+                            and box[1] <= row["locator"]["box"][1] * 100 <= box[3]
+                            and len(re.findall(r"[가-힣]", _raw_line(row))) >= 3), None)
+            if located:
+                regions[role]["evidence_id"] = located["revision_id"]
+    regions["supplement"]["secondary_crop"] = crop_from_box(
+        (26, 76.9 if upper else 79.4, 77, 82.4 if upper else 85.0)).model_dump()
+
+
 def _suggestion(items, evidence):
     chosen, references = [], {}
     for row in evidence:
@@ -217,32 +254,44 @@ def _suggestion(items, evidence):
             topics.append(topic)
             references[match["revision_id"]] = match
 
+    reading_order = {"중등 필수": 0, "중등 심화": 1, "고등 필수": 2}
+    items = sorted(items, key=lambda item: next((rank for level, rank in reading_order.items()
+                                               if item["book"].title.endswith(level)), 3))
     primary = items[0]
     books = [item["book"] for item in items]
     possible_series = {re.sub(r"\s+(?:중등|고등|초등)\s+(?:필수|심화)$", "", book.title) for book in books}
     title = next(iter(possible_series)) if len(possible_series) == 1 else "교재별 학습 구성"
     book_label = title if len(books) > 1 else books[0].title
+    sample_series = title == "필 국어 어휘" and primary["book"].cutout
+    kicker = "중등부터 고등까지" if sample_series and len(books) > 1 else "내신부터 수능까지" if sample_series else ""
+    publisher = "이투스북" if sample_series else ""
     focus = [topic for topic in topics if topic not in {"워크북", "미니북"}][:3]
     feature = ", ".join(focus)
+    cover_title = "꼭 필요한\n필수 어휘만 쏙쏙!" if sample_series else book_label
+    cover_text = title if sample_series else f"주요 학습 주제는 {feature}입니다." if feature else ""
     cards = [Card(role="cover", version_id=primary["id"], crop=primary["regions"]["cover"]["crop"],
-                  title=book_label, text=f"주요 학습 주제는 {feature}입니다." if feature else "표지와 학습 구성을 카드에서 살펴보세요.")]
+                  title=cover_title, text=cover_text)]
     if len(books) > 1:
         source = next((item for item in items if item["regions"]["comparison"]["evidence_id"]), primary)
         cards.append(Card(role="comparison", version_id=source["id"], crop=source["regions"]["comparison"]["crop"],
-                          title="교재별 구성 한눈에 보기", text="각 교재의 표지와 학습 구성을 비교해 보세요."))
+                          title="내신과 수능에 필요한 어휘" if sample_series else "교재별 구성 한눈에 보기",
+                          text="" if sample_series else "각 교재의 표지와 학습 구성을 비교해 보세요."))
     for role, card_title, description in (
         ("example", "본문에서 미리 보는 학습", "실제 교재의 본문 예시를 확인해 보세요."),
         ("supplement", "함께 살펴보는 부록", "워크북·미니북 등 원문에 표시된 부록 구성을 살펴보세요."),
     ):
-        source = next((item for item in items if item["regions"][role]["evidence_id"]), None)
+        source = primary if sample_series else next((item for item in items if item["regions"][role]["evidence_id"]), None)
         if source:
             ref = source["regions"][role]["evidence_id"]
-            references[ref] = next(row for row in source["evidence"] if row["revision_id"] == ref)
+            if ref:
+                references[ref] = next(row for row in source["evidence"] if row["revision_id"] == ref)
             if role == "supplement":
                 extras = [topic for topic in ("워크북", "미니북") if topic in topics]
                 description = f"{'·'.join(extras)} 구성을 살펴보세요." if extras else "교재와 함께 안내된 부록의 구성을 확인해 보세요."
+            if sample_series and role == "example":
+                card_title, description = "주제별 필수 어휘 학습", "어휘의 뜻과 예문을 실제 본문에서 확인해 보세요."
             cards.append(Card(role=role, version_id=source["id"], crop=source["regions"][role]["crop"],
-                              title=card_title, text=description))
+                              secondary_crop=source["regions"][role].get("secondary_crop"), title=card_title, text=description))
     lead = f"『{book_label}』를 소개합니다." if book_label != "교재별 학습 구성" else "교재별 학습 구성을 소개합니다."
     detail = f"주요 학습 주제는 {feature}입니다. 카드에서 교재 구성을 살펴보세요." if feature else "카드를 넘겨 교재의 표지와 구성을 확인해 보세요."
     closing = []
@@ -255,7 +304,8 @@ def _suggestion(items, evidence):
     tags = instagram_hashtags(" ".join([*specific_tags, *(topic.replace(" ", "") for topic in topics), "교재소개", "학습자료", "교재정보"]))
     linked = list(references.values())[:10]
     return Layout(cards=cards, books=books, caption=caption, hashtags=" ".join(tags.split()[:5]),
-                  scan_source_ids=[item["revision_id"] for item in linked]), linked
+                  scan_source_ids=[item["revision_id"] for item in linked],
+                  series_title=title, kicker=kicker, publisher=publisher), linked
 
 
 class Instagram:
@@ -325,6 +375,7 @@ class Instagram:
             evidence = rows[source["id"]]
             regions = _regions(evidence, tall=height > width * 3)
             book = _reading(source, evidence)
+            _fil_vocabulary_regions(source, book, regions, width, height, evidence)
             book.crop = Crop.model_validate(regions["cover"]["crop"])
             items.append({"id": source["id"], "filename": source["filename"], "width": width, "height": height,
                           "approved": source["approved"], "book": book, "regions": regions, "evidence": evidence})

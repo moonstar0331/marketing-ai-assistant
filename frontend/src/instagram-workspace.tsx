@@ -10,19 +10,21 @@ const roles = { cover: '교재 소개', comparison: '교재 비교', example: '�
 type Role = keyof typeof roles;
 const cropLabels = { left: '왼쪽', top: '위', right: '오른쪽', bottom: '아래' } as const;
 type Crop = Record<keyof typeof cropLabels, number>;
-type Card = { role: Role; version_id: string; crop: Crop; title: string; text: string };
-type Book = { version_id: string; crop: Crop; title: string; audience: string; count: number | null; evidence_ids: number[]; reviewed: boolean };
-type Layout = { cards: Card[]; books: Book[]; caption: string; hashtags: string; scan_source_ids: number[] };
+type Card = { role: Role; version_id: string; crop: Crop; secondary_crop?: Crop | null; title: string; text: string };
+type Book = { version_id: string; crop: Crop; title: string; audience: string; count: number | null; evidence_ids: number[];
+  reviewed: boolean; description: string };
+type Layout = { cards: Card[]; books: Book[]; caption: string; hashtags: string; scan_source_ids: number[];
+  series_title: string; kicker: string; publisher: string };
 type Saved = { id: string; revision_id: number; layout: Layout; citations: number[] };
 type Source = {
   id: string; filename: string; width: number; height: number; book: Book; approved: boolean;
-  regions: Record<Role, { crop: Crop; evidence_id: number | null }>; evidence: Evidence[];
+  regions: Record<Role, { crop: Crop; secondary_crop?: Crop; evidence_id: number | null }>; evidence: Evidence[];
 };
 type Inventory = { sources: Source[]; initial: Layout | null; saved: Saved | null; outdated: string[];
   scanning: boolean; suggestion_id: string | null; suggestion_sources: Evidence[] };
 
-function CropPicker({ source, crop, onChange, base, suggested }: {
-  source: Source; crop: Crop; onChange: (crop: Crop) => void; base: string; suggested?: Evidence;
+function CropPicker({ source, crop, onChange, base, suggested, label = '원본에서 자를 영역 보기' }: {
+  source: Source; crop: Crop; onChange: (crop: Crop) => void; base: string; suggested?: Evidence; label?: string;
 }) {
   const outline = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -38,7 +40,7 @@ function CropPicker({ source, crop, onChange, base, suggested }: {
   }, [crop]);
   return <div className="instagram-crop">
     <details>
-      <summary>원본에서 자를 영역 보기</summary>
+      <summary>{label}</summary>
       <p className="subtle">이미지의 왼쪽 위부터 0~100%로 위치를 조정합니다.</p>
       {suggested && <p className="subtle">OCR 추천 위치 · <a href={evidenceLink(suggested, 'instagram')}>{suggested.text.slice(0, 70)}</a></p>}
       <div className="instagram-crop-image">
@@ -57,8 +59,10 @@ function CropPicker({ source, crop, onChange, base, suggested }: {
   </div>;
 }
 
-function ImageSelect({ sources, value, onChange }: { sources: Source[]; value: string; onChange: (id: string) => void }) {
-  return <label>원본 이미지
+function ImageSelect({ sources, value, onChange, label = '원본 이미지' }: {
+  sources: Source[]; value: string; onChange: (id: string) => void; label?: string;
+}) {
+  return <label>{label}
     <select value={value} onChange={event => onChange(event.currentTarget.value)}>
       {!sources.some(item => item.id === value) && <option value={value} disabled>원본을 다시 선택해 주세요</option>}
       {sources.map(item => <option key={item.id} value={item.id}>{item.filename} · 폭 {item.width}px</option>)}
@@ -196,7 +200,9 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
   }
 
   async function save() {
-    if ([...(layout?.cards ?? []), ...(layout?.books ?? [])].some(({ crop }) =>
+    const areas = [...(layout?.cards.flatMap(item => item.secondary_crop ? [item.crop, item.secondary_crop] : [item.crop]) ?? []),
+      ...(layout?.books.map(item => item.crop) ?? [])];
+    if (areas.some(crop =>
       crop.right - crop.left < 1 || crop.bottom - crop.top < 1 || crop.left < 0 || crop.top < 0 ||
       crop.right > 100 || crop.bottom > 100)) {
       throw new Error('자를 영역은 0~100% 안에서 가로와 세로를 각각 1% 이상으로 지정해 주세요.');
@@ -313,6 +319,8 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
                   <CropPicker base={base} source={source} crop={book.crop} onChange={crop => changeBook(index, { ...book, crop, reviewed: false })} />
                 </>}
                 <label>교재명<input maxLength={50} value={book.title} onChange={event => changeBook(index, { ...book, title: event.currentTarget.value, reviewed: false })} /></label>
+                <label>비교 카드 설명<input maxLength={65} value={book.description}
+                  onChange={event => changeBook(index, { ...book, description: event.currentTarget.value })} /></label>
                 <div className="instagram-crop-values">
                   <label>대상<input maxLength={30} value={book.audience} onChange={event => changeBook(index, { ...book, audience: event.currentTarget.value, reviewed: false })} /></label>
                   <label>어휘 수<input type="number" min="1" max="99999" value={book.count ?? ''}
@@ -347,6 +355,14 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
 
         <fieldset disabled={busy} className="instagram-fields">
           <legend>카드 편집</legend>
+          <details className="instagram-item">
+            <summary>카드 공통 표기</summary>
+            <div className="form-stack">
+              <label>시리즈명<input maxLength={54} value={layout.series_title} onChange={event => change({ ...layout, series_title: event.currentTarget.value })} /></label>
+              <label>상단 짧은 문구<input maxLength={40} value={layout.kicker} onChange={event => change({ ...layout, kicker: event.currentTarget.value })} /></label>
+              <label>출판사 표기<input maxLength={30} value={layout.publisher} onChange={event => change({ ...layout, publisher: event.currentTarget.value })} /></label>
+            </div>
+          </details>
           {layout.cards.map((item, index) => {
             const source = sources.find(value => value.id === item.version_id);
             return <details className="instagram-item" key={index}>
@@ -354,19 +370,30 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
               <div className="form-stack">
                 <label>카드 구성<select value={item.role} onChange={event => {
                   const role = event.currentTarget.value as Role;
-                  changeCard(index, { ...item, role, crop: source?.regions[role].crop ?? item.crop });
+                  const region = source?.regions[role];
+                  changeCard(index, { ...item, role, crop: region?.crop ?? item.crop, secondary_crop: region?.secondary_crop ?? null });
                 }}>{(Object.keys(roles) as Role[]).map(role => <option key={role} value={role}>{roles[role]}</option>)}</select></label>
-                <label>제목<input maxLength={54} value={item.title} onChange={event => changeCard(index, { ...item, title: event.currentTarget.value })} /></label>
+                <label>제목<textarea maxLength={54} rows={2} value={item.title}
+                  onChange={event => changeCard(index, { ...item, title: event.currentTarget.value })} /></label>
                 <label>설명<textarea maxLength={130} rows={2} value={item.text}
                   onChange={event => changeCard(index, { ...item, text: event.currentTarget.value })} /></label>
-                <ImageSelect sources={sources} value={item.version_id} onChange={id => {
+                <ImageSelect sources={sources} value={item.version_id} label={item.role === 'comparison' ? '비교 근거 이미지' : undefined}
+                  onChange={id => {
                   const next = sources.find(value => value.id === id);
-                  if (next) changeCard(index, { ...item, version_id: id, crop: next.regions[item.role].crop });
+                  if (next) changeCard(index, { ...item, version_id: id, crop: next.regions[item.role].crop,
+                    secondary_crop: next.regions[item.role].secondary_crop ?? null });
                 }} />
-                {source && <>
-                  <button type="button" onClick={() => changeCard(index, { ...item, crop: source.regions[item.role].crop })}>현재 추천 영역 다시 적용</button>
-                  <CropPicker base={base} source={source} crop={item.crop} suggested={source.evidence.find(value =>
-                    value.revision_id === source.regions[item.role].evidence_id)} onChange={crop => changeCard(index, { ...item, crop })} />
+                {item.role === 'comparison' ? <p className="subtle">비교 카드의 표지는 교재별 정보 확인에서 조정할 수 있습니다.</p> : <>
+                  {source && <>
+                    <button type="button" onClick={() => changeCard(index, { ...item, crop: source.regions[item.role].crop,
+                      secondary_crop: source.regions[item.role].secondary_crop ?? null })}>현재 추천 영역 다시 적용</button>
+                    <CropPicker base={base} source={source} crop={item.crop}
+                      label={item.secondary_crop ? '워크북에서 자를 영역 보기' : undefined}
+                      suggested={source.evidence.find(value => value.revision_id === source.regions[item.role].evidence_id)}
+                      onChange={crop => changeCard(index, { ...item, crop })} />
+                    {item.secondary_crop && <CropPicker base={base} source={source} crop={item.secondary_crop}
+                      label="미니북에서 자를 영역 보기" onChange={crop => changeCard(index, { ...item, secondary_crop: crop })} />}
+                  </>}
                 </>}
                 <div className="actions">
                   <button type="button" disabled={index === 0} onClick={() => moveCard(index, -1)}>위로 이동</button>
