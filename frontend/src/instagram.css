@@ -29,6 +29,15 @@
   accent-color: var(--accent);
 }
 
+.instagram-text-color {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.instagram-text-color input[type="color"] { width: 100%; }
+
 .instagram-design-reset { margin-block-start: var(--space-3); }
 
 .instagram-editor, .instagram-fields, .instagram-item > .form-stack {

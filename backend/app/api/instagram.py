@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 
 from app.services.instagram import Instagram, Layout
+from app.services.instagram_fonts import installed_fonts
+from app.services.instagram_render import INK, PALETTES
 
 
 class Edit(BaseModel):
@@ -29,6 +31,14 @@ def instagram_router(workspace: Instagram, access):
     @router.get("")
     def inventory(campaign_id: str):
         return workspace.inventory(campaign_id)
+
+    @router.get("/design-options")
+    def design_options():
+        return {
+            "fonts": [{"id": font_id, "label": family.label} for font_id, family in installed_fonts().items()],
+            "cover_colors": {name: {"title": palette.headline, "description": palette.text} for name, palette in PALETTES.items()},
+            "interior_color": INK,
+        }
 
     @router.put("")
     def save(campaign_id: str, data: Edit):

@@ -12,10 +12,15 @@ const backgrounds = { blue: '파랑', purple: '보라', red: '로즈', green: '�
 type Background = keyof typeof backgrounds;
 const cropLabels = { left: '왼쪽', top: '위', right: '오른쪽', bottom: '아래' } as const;
 type Crop = Record<keyof typeof cropLabels, number>;
-type CardDesign = { font_family: 'sans' | 'serif'; title_weight: 'regular' | 'bold'; title_scale: number;
-  description_scale: number; alignment: 'center' | 'left'; image_layout: 'standard' | 'large' | 'inset' };
+type CardDesign = { font_family: string; description_family: string | null; title_weight: 'regular' | 'bold'; title_scale: number;
+  description_scale: number; alignment: 'center' | 'left' | 'right'; image_layout: 'standard' | 'large' | 'inset';
+  background: Background | null; title_color: string | null; description_color: string | null; image_frame: 'none' | 'line' | 'paper' };
 const defaultDesign: CardDesign = { font_family: 'sans', title_weight: 'bold', title_scale: 100,
-  description_scale: 100, alignment: 'center', image_layout: 'standard' };
+  description_scale: 100, alignment: 'center', image_layout: 'standard', description_family: null,
+  background: null, title_color: null, description_color: null, image_frame: 'none' };
+type InstalledFont = { id: string; label: string };
+type DesignOptions = { fonts: InstalledFont[]; cover_colors: Record<Background, { title: string; description: string }>;
+  interior_color: string };
 type Card = { role: Role; version_id: string; crop: Crop; secondary_crop?: Crop | null; title: string; text: string; design?: CardDesign };
 type Book = { version_id: string; crop: Crop; title: string; audience: string; count: number | null; evidence_ids: number[];
   reviewed: boolean; description: string };
@@ -30,12 +35,42 @@ type Source = {
 type Inventory = { sources: Source[]; initial: Layout | null; saved: Saved | null; outdated: string[];
   scanning: boolean; suggestion_id: string | null; suggestion_sources: Evidence[] };
 
-function DesignControls({ design, onChange }: { design: CardDesign; onChange: (design: CardDesign) => void }) {
+function FontOptions({ fonts, selected }: { fonts: InstalledFont[]; selected: string | null }) {
+  return <>
+    <option value="sans">고딕체</option><option value="serif">명조체</option>
+    {selected?.startsWith('font-') && !fonts.some(font => font.id === selected) &&
+      <option value={selected}>설치 글꼴을 찾을 수 없어 기본 글꼴 사용</option>}
+    {!!fonts.length && <optgroup label="설치된 한글 글꼴">
+      {fonts.map(font => <option key={font.id} value={font.id}>{font.label}</option>)}
+    </optgroup>}
+  </>;
+}
+
+function TextColor({ label, value, fallback, onChange }: {
+  label: string; value: string | null; fallback: string; onChange: (color: string | null) => void;
+}) {
+  return <div className="instagram-text-color">
+    <label>{label}<input type="color" value={value ?? fallback} onChange={event => onChange(event.currentTarget.value)} /></label>
+    <button className="ghost" type="button" disabled={!value} aria-label={`${label} 기본값 사용`} onClick={() => onChange(null)}>기본색</button>
+  </div>;
+}
+
+function DesignControls({ design, options, cover, background, onChange }: {
+  design: CardDesign; options?: DesignOptions; cover: boolean; background: Background; onChange: (design: CardDesign) => void;
+}) {
+  const fonts = options?.fonts ?? [];
+  const baseColor = options?.interior_color ?? '#13294c';
+  const colors = cover ? options?.cover_colors[design.background ?? background] : undefined;
   return <details className="instagram-item">
-    <summary>글꼴과 이미지 배치</summary>
+    <summary>글꼴과 디자인</summary>
     <div className="instagram-design-controls">
-      <label>글꼴<select value={design.font_family} onChange={event => onChange({ ...design, font_family: event.currentTarget.value as CardDesign['font_family'] })}>
-        <option value="sans">고딕체</option><option value="serif">명조체</option>
+      <label>제목 글꼴<select value={design.font_family} onChange={event => onChange({ ...design, font_family: event.currentTarget.value })}>
+        <FontOptions fonts={fonts} selected={design.font_family} />
+      </select></label>
+      <label>설명 글꼴<select value={design.description_family ?? ''}
+        onChange={event => onChange({ ...design, description_family: event.currentTarget.value || null })}>
+        <option value="">제목과 같은 글꼴</option>
+        <FontOptions fonts={fonts} selected={design.description_family} />
       </select></label>
       <label>제목 굵기<select value={design.title_weight} onChange={event => onChange({ ...design, title_weight: event.currentTarget.value as CardDesign['title_weight'] })}>
         <option value="regular">보통</option><option value="bold">굵게</option>
@@ -49,10 +84,22 @@ function DesignControls({ design, onChange }: { design: CardDesign; onChange: (d
           onChange={event => onChange({ ...design, description_scale: event.currentTarget.valueAsNumber })} />
       </label>
       <label>문구 정렬<select value={design.alignment} onChange={event => onChange({ ...design, alignment: event.currentTarget.value as CardDesign['alignment'] })}>
-        <option value="center">가운데</option><option value="left">왼쪽</option>
+        <option value="center">가운데</option><option value="left">왼쪽</option><option value="right">오른쪽</option>
+      </select></label>
+      <TextColor label="제목 색상" value={design.title_color} fallback={colors?.title ?? baseColor}
+        onChange={title_color => onChange({ ...design, title_color })} />
+      <TextColor label="설명 색상" value={design.description_color} fallback={colors?.description ?? baseColor}
+        onChange={description_color => onChange({ ...design, description_color })} />
+      <label>이 카드 배경색<select value={design.background ?? ''}
+        onChange={event => onChange({ ...design, background: (event.currentTarget.value || null) as CardDesign['background'] })}>
+        <option value="">공통 배경색 사용</option>
+        {Object.entries(backgrounds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></label>
       <label>이미지 배치<select value={design.image_layout} onChange={event => onChange({ ...design, image_layout: event.currentTarget.value as CardDesign['image_layout'] })}>
         <option value="standard">기본</option><option value="large">크게</option><option value="inset">여백 넓게</option>
+      </select></label>
+      <label>이미지 테두리<select value={design.image_frame} onChange={event => onChange({ ...design, image_frame: event.currentTarget.value as CardDesign['image_frame'] })}>
+        <option value="none">없음</option><option value="line">윤곽선</option><option value="paper">밝은 액자</option>
       </select></label>
     </div>
     <button type="button" className="ghost instagram-design-reset" onClick={() => onChange(defaultDesign)}>기본 디자인으로 되돌리기</button>
@@ -158,6 +205,7 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
   const path = `${base}/instagram`;
   const generationPath = `${base}/generation`;
   const [inventory, setInventory] = useState<Inventory>();
+  const [designOptions, setDesignOptions] = useState<DesignOptions>();
   const [layout, setLayout] = useState<Layout>();
   const [saved, setSaved] = useState<Saved | null>(null);
   const [options, setOptions] = useState<GenerationOptions>();
@@ -176,6 +224,14 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
   const edited = useRef(false);
   const dirty = JSON.stringify(layout) !== JSON.stringify(saved?.layout);
   const useSuggestionPreview = !saved || fromSuggestion;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void request<DesignOptions>(`${path}/design-options`, { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setDesignOptions(result); })
+      .catch(() => { if (!controller.signal.aborted) setDesignOptions(undefined); });
+    return () => controller.abort();
+  }, [path, request]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -422,10 +478,11 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
                   onChange={event => changeCard(index, { ...item, title: event.currentTarget.value })} /></label>
                 <label>설명<textarea maxLength={130} rows={2} value={item.text}
                   onChange={event => changeCard(index, { ...item, text: event.currentTarget.value })} /></label>
-                <DesignControls design={item.design ?? defaultDesign} onChange={design => {
-                  changeCard(index, { ...item, design });
-                  setCard(index);
-                }} />
+                <DesignControls design={item.design ?? defaultDesign} options={designOptions} cover={item.role === 'cover'}
+                  background={layout.background === 'auto' ? layout.suggested_background : layout.background} onChange={design => {
+                    changeCard(index, { ...item, design });
+                    setCard(index);
+                  }} />
                 <ImageSelect sources={sources} value={item.version_id} label={item.role === 'comparison' ? '비교 근거 이미지' : undefined}
                   onChange={id => {
                   const next = sources.find(value => value.id === id);

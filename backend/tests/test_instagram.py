@@ -206,20 +206,27 @@ class InstagramTests(unittest.TestCase):
     def test_edits_to_an_individual_card_design_are_saved_and_exported(self):
         base, _ = self.create_work([self.image("교재 상세.jpg", 940, "red")])
         path = base + "/instagram"
+        fonts = self.send("GET", path + "/design-options").json()["fonts"]
+        self.assertTrue(fonts)
+        self.assertTrue(all(set(item) == {"id", "label"} and item["id"].startswith("font-") for item in fonts))
         layout = self.send("GET", path).json()["initial"]
         original = self.send("PUT", path, {"layout": layout, "revision_id": None}).json()
         original_id = original["revision_id"]
         original_cover = self.send("GET", path + f"/cards/{original_id}/0.jpg").content
         original_example = self.send("GET", path + f"/cards/{original_id}/1.jpg").content
         layout["cards"][0]["design"] = {
-            "font_family": "serif", "title_weight": "regular", "title_scale": 125,
-            "description_scale": 80, "alignment": "left", "image_layout": "inset",
+            "font_family": fonts[0]["id"], "description_family": "serif", "title_weight": "regular", "title_scale": 125,
+            "description_scale": 80, "alignment": "right", "image_layout": "inset", "background": "green",
+            "title_color": "#fff2c8", "description_color": "#dff9ec", "image_frame": "paper",
         }
         edited = self.send("PUT", path, {"layout": layout, "revision_id": original_id}).json()
         revision = edited["revision_id"]
         self.assertEqual(self.send("GET", path).json()["saved"]["layout"]["cards"][0]["design"], layout["cards"][0]["design"])
         edited_cover = self.send("GET", path + f"/cards/{revision}/0.jpg").content
         self.assertNotEqual(edited_cover, original_cover)
+        with Image.open(io.BytesIO(edited_cover)) as image:
+            red, green, blue = image.getpixel((540, 30))
+            self.assertGreater(green, max(red, blue))
         self.assertEqual(self.send("GET", path + f"/cards/{revision}/1.jpg").content, original_example)
 
         layout["background_style"] = "solid"

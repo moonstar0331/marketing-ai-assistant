@@ -3,7 +3,7 @@ import re
 import unicodedata
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
@@ -20,6 +20,8 @@ from app.services.search import SOURCE_ROWS, evidence_hit
 
 Role = Literal["cover", "comparison", "example", "supplement"]
 Background = Literal["blue", "purple", "red", "green", "sand"]
+FontFamily = Annotated[str, Field(pattern=r"^(?:sans|serif|font-[0-9a-f]{16})$")]
+TextColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 ROLES = {"cover": "교재 소개", "comparison": "교재 비교", "example": "본문 미리보기", "supplement": "워크북·부록"}
 ANCHORS = {"cover": r"교재소개|표지", "comparison": r"교재구성|라인업|비교",
            "example": r"본문|미리보기|학습예시|필수사고도구어|주제별어휘", "supplement": r"워크북|미니북|별책|부록"}
@@ -51,12 +53,17 @@ class Crop(BaseModel):
 
 
 class CardDesign(BaseModel):
-    font_family: Literal["sans", "serif"] = "sans"
+    font_family: FontFamily = "sans"
+    description_family: FontFamily | None = None
     title_weight: Literal["regular", "bold"] = "bold"
     title_scale: int = Field(default=100, ge=70, le=140)
     description_scale: int = Field(default=100, ge=70, le=140)
-    alignment: Literal["center", "left"] = "center"
+    alignment: Literal["center", "left", "right"] = "center"
     image_layout: Literal["standard", "large", "inset"] = "standard"
+    background: Background | None = None
+    title_color: TextColor | None = None
+    description_color: TextColor | None = None
+    image_frame: Literal["none", "line", "paper"] = "none"
 
 
 class Card(BaseModel):
