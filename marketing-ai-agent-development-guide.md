@@ -1,5 +1,5 @@
 # Marketing AI Assistant → Marketing AI Agent 발전 계획
-**설계 및 구현 계획 | T61·T62 구현·자동 검증 완료**
+**설계 및 구현 계획 | T61~T63 구현·자동 검증 완료**
 
 ## 1. 목적 및 현재 범위
 

@@ -3,18 +3,22 @@ import json
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from unittest.mock import PropertyMock, patch
+from uuid import uuid4
 
 import httpx
 from fastapi.testclient import TestClient
 
 from app.api.sessions import Sessions
 from app.config import Settings
-from app.db.catalog import Catalog
-from app.db.database import connection
+from app.db.catalog import Catalog, now
+from app.db.database import connection, transaction
 from app.db.documents import Documents
+from app.db.recovery import Recovery
 from app.db.workspace import Workspace
 from app.main import create_app
 from app.services.ingestion import Ingestion
@@ -35,6 +39,18 @@ class AgentPlanTests(unittest.TestCase):
         self.calls = []
         self.local_ready = True
 
+        async def status(_ollama):
+            return {"state": "models_missing" if self.local_ready else "unavailable", "missing": ["embedding-test"]}
+
+        # Keep workers idle so the tests can advance document extraction at an exact step.
+        self.enterContext(patch.object(Ollama, "status", status))
+        self.client = TestClient(self.app(), base_url=ORIGIN)
+        self.addCleanup(self.client.close)
+        self.headers = self.login(self.client, self.workspace)
+        self.catalog = Catalog(self.workspace.database)
+        self.path = "/api/campaigns/" + self.catalog.create_quick("교재 출간 준비")["id"]
+
+    def app(self, settings=None):
         async def local(messages, schema):
             self.calls.append(("local", messages))
             return self.reply(schema), {"input_tokens": 17}
@@ -46,19 +62,14 @@ class AgentPlanTests(unittest.TestCase):
             return httpx.Response(200, json={"status": "completed", "output": [{"type": "message", "role": "assistant",
                 "content": [{"type": "output_text", "text": json.dumps(output)}]}]})
 
-        async def status(_ollama):
-            return {"state": "models_missing" if self.local_ready else "unavailable", "missing": ["embedding-test"]}
+        return create_app(settings or self.settings, embedding_provider=embed, generator=local,
+                          openai_transport=httpx.MockTransport(external))
 
-        # Keep workers idle so the tests can advance document extraction at an exact step.
-        self.enterContext(patch.object(Ollama, "status", status))
-        self.client = TestClient(create_app(self.settings, embedding_provider=embed, generator=local,
-                                            openai_transport=httpx.MockTransport(external)), base_url=ORIGIN)
-        self.addCleanup(self.client.close)
-        ticket = Sessions(self.workspace.database).issue_ticket()
-        session = self.client.post("/api/session", headers={"Origin": ORIGIN}, json={"ticket": ticket})
-        self.headers = {"Origin": ORIGIN, "X-CSRF-Token": session.json()["csrfToken"]}
-        self.catalog = Catalog(self.workspace.database)
-        self.path = "/api/campaigns/" + self.catalog.create_quick("교재 출간 준비")["id"]
+    def login(self, client, workspace):
+        ticket = Sessions(workspace.database).issue_ticket()
+        session = client.post("/api/session", headers={"Origin": ORIGIN}, json={"ticket": ticket})
+        session.raise_for_status()
+        return {"Origin": ORIGIN, "X-CSRF-Token": session.json()["csrfToken"]}
 
     @staticmethod
     def reply(schema):
@@ -138,6 +149,22 @@ class AgentPlanTests(unittest.TestCase):
                 return results
             time.sleep(.05)
         self.fail(f"Agent generation did not finish: {results}")
+
+    def execution_input(self, source, provider="local", outputs=None):
+        return {"request_key": str(uuid4()), "outputs": outputs or ["press_request", "banner21"],
+                "provider": provider, "source_ids": [source]}
+
+    def create_execution(self, inputs, code=201):
+        return self.call(self.path + "/agent/runs", inputs, code=code)
+
+    def execution_path(self, execution):
+        return f"{self.path}/agent/runs/{execution['id']}"
+
+    def approve_execution(self, execution, code=200, confirm=True):
+        return self.call(self.execution_path(execution) + "/confirm", {"requests": [
+            {"id": item["run"]["id"], "confirmation": item["run"]["external_payload_digest"] if confirm else None}
+            for item in execution["proposals"]
+        ]}, code=code)
 
     def test_routes_goal_and_asks_when_outputs_are_unclear(self):
         for goal, expected in (
@@ -312,3 +339,106 @@ class AgentPlanTests(unittest.TestCase):
         self.assertEqual(failed["status"], "failed")
         self.assertIsNone(failed["result"])
         self.call(f"{self.path}/generation/{failed['id']}/apply", {"expected_revision_id": failed["base_revision_id"]}, code=409)
+
+    def test_execution_creation_and_confirmation_are_idempotent(self):
+        source, _ = self.prepare_generation()
+        inputs = self.execution_input(source)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            executions = list(pool.map(self.create_execution, [inputs, inputs]))
+        run = executions[0]
+        self.assertEqual(executions[1], run)
+        self.assertEqual(self.create_execution({**inputs, "request_key": str(uuid4())}), run)
+        self.create_execution({**inputs, "outputs": ["banner21"]}, code=409)
+        self.assertEqual(self.approve_execution(run)["status"], "running")
+        self.assertEqual(self.approve_execution(run)["status"], "running")
+        with connection(self.workspace.database) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM agent_runs").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM agent_run_steps").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM generation_requests").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM draft_revisions").fetchone()[0], 2)
+        other = self.catalog.create_quick("다른 빠른 작업")
+        self.assertEqual(self.client.get(f"/api/campaigns/{other['id']}/agent/runs/{run['id']}").status_code, 404)
+        path = self.execution_path(run)
+        cancelled = self.call(path + "/cancel", {})
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.assertEqual({item["run"]["status"] for item in cancelled["proposals"]}, {"cancelled"})
+        self.assertEqual(self.call(path + "/cancel", {}), cancelled)
+        self.approve_execution(run, code=409)
+        self.assertEqual(self.calls, [])
+
+    def test_completed_channel_survives_process_restart_and_only_failed_channel_retries(self):
+        source, _ = self.prepare_generation()
+        reply = self.reply
+
+        def fail_banner(schema):
+            if "copy" in schema["properties"]["fields"]["required"]:
+                raise ValueError("malformed model reply")
+            return reply(schema)
+
+        with patch.object(self, "reply", fail_banner), self.client:
+            run = self.create_execution(self.execution_input(source))
+            self.approve_execution(run)
+            press, banner = self.wait_for_runs([item["run"] for item in run["proposals"]])
+            self.assertEqual((press["status"], banner["status"]), ("succeeded", "failed"))
+        path = self.execution_path(run)
+        with TestClient(self.app(), base_url=ORIGIN) as restarted:
+            self.client = restarted
+            self.headers = self.login(restarted, self.workspace)
+            self.assertEqual(restarted.get(self.path + "/agent/runs").json()[0]["id"], run["id"])
+            resumed = restarted.get(path).json()
+            self.assertEqual(resumed["status"], "needs_attention")
+            self.assertEqual(resumed["proposals"][0]["run"]["result"], press["result"])
+            retry = {"request_key": str(uuid4()), "request_id": banner["id"]}
+            prepared = self.call(path + "/steps/banner21/retry", retry)
+            self.assertEqual(self.call(path + "/steps/banner21/retry", retry), prepared)
+            self.call(path + "/steps/banner21/retry", {**retry, "request_key": str(uuid4())}, code=409)
+            self.assertEqual(prepared["proposals"][1]["attempt"], 2)
+            self.assertEqual(prepared["proposals"][0]["attempt"], 1)
+            self.approve_execution(prepared)
+            retried = self.wait_for_runs([prepared["proposals"][1]["run"]])[0]
+            self.assertEqual(retried["status"], "succeeded")
+            self.assertEqual(restarted.get(path).json()["status"], "review_ready")
+        self.assertEqual([model for model, _ in self.calls], ["local", "local", "local"])
+
+    def test_gpt_backup_restore_requires_new_consent_and_keeps_dispatch_marker(self):
+        source, sources = self.prepare_generation()
+        for revision in sources:
+            self.allow_external(revision)
+        run = self.create_execution(self.execution_input(source, "openai"))
+        self.approve_execution(run)
+        sent = run["proposals"][0]["run"]
+        # Simulate the persisted boundary after dispatch but before the response was saved.
+        with transaction(self.workspace.database) as db:
+            db.execute("UPDATE generation_requests SET status = 'running', external_dispatched_at = ? WHERE id = ?",
+                       (now(), sent["id"]))
+        archive = Recovery(self.workspace).backup()
+        restored = Workspace(self.workspace.directory.parent / "restored")
+        Recovery(restored).queue(archive)
+        with TestClient(self.app(replace(self.settings, data_dir=restored.directory)), base_url=ORIGIN) as restarted:
+            self.client = restarted
+            self.headers = self.login(restarted, restored)
+            path = self.execution_path(run)
+            recovered = restarted.get(path).json()
+            first, second = recovered["proposals"]
+            self.assertEqual(recovered["status"], "needs_attention")
+            self.assertEqual({first["run"]["status"], second["run"]["status"]}, {"failed"})
+            self.assertTrue(first["run"]["external_dispatched_at"])
+            self.assertIsNone(second["run"]["external_dispatched_at"])
+            self.approve_execution(run, code=409)
+            self.call("/api/gpt/settings", {"enabled": True, "approved": True}, method="PUT")
+            retry = self.call(path + "/steps/banner21/retry", {"request_key": str(uuid4()), "request_id": second["run"]["id"]})
+            self.assertEqual(retry["proposals"][1]["run"]["status"], "preview")
+            self.assertIsNone(retry["proposals"][1]["run"]["external_dispatched_at"])
+            self.assertEqual(self.calls, [])
+
+    def test_local_connection_retry_is_limited_to_one_call_per_attempt(self):
+        source, _ = self.prepare_generation()
+        with patch.object(self, "reply", side_effect=httpx.ConnectError("Ollama unavailable")), self.client:
+            run = self.create_execution(self.execution_input(source, outputs=["banner21"]))
+            self.approve_execution(run)
+            failed = self.wait_for_runs([run["proposals"][0]["run"]])[0]
+            state = self.client.get(self.execution_path(run)).json()
+            self.assertEqual(failed["status"], "failed")
+            self.assertEqual(state["proposals"][0]["attempt"], 1)
+            self.assertTrue(state["proposals"][0]["local_retried"])
+        self.assertEqual([model for model, _ in self.calls], ["local", "local"])

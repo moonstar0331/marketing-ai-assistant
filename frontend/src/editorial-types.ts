@@ -54,6 +54,7 @@ export type GenerationRun = {
   provider: GenerationProvider;
   followup_questions: string[];
   external_payload_digest: string | null;
+  external_dispatched_at?: string | null;
   external_messages?: { role: string; content: string }[];
   status: 'preview' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   context: { facts: { id: string; label: string; value: string; unit: string }[]; sources: Evidence[]; related: { channel: string; text: string } | null;

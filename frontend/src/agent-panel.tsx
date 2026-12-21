@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { campaignApi, errorMessage, jsonRequest, quickLink, type RequestApi } from './api';
-import { CampaignProposals } from './campaign-workflow';
+import { CampaignProposals, agentRunStates, type AgentRunSummary } from './campaign-workflow';
 import { evidenceLink, type Candidate, type Evidence } from './editorial-types';
 import { AlertModal } from './modal';
 import { sourceLabel } from './source-viewer';
@@ -39,7 +39,30 @@ export function AgentPlanPanel({ workId, request, documentRevision }: {
   const [result, setResult] = useState<{ plan: Plan; documentRevision: string }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [runs, setRuns] = useState<AgentRunSummary[]>([]);
+  const [runId, setRunId] = useState(() => new URLSearchParams(window.location.search).get('run') ?? '');
   const plan = result?.plan;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void request<AgentRunSummary[]>(`${campaignApi(workId)}/agent/runs`, { signal: controller.signal }).then(value => {
+      if (!controller.signal.aborted) setRuns(current => [...current, ...value.filter(run => !current.some(item => item.id === run.id))].slice(0, 20));
+    }).catch(failure => { if (!controller.signal.aborted) setError(errorMessage(failure)); });
+    return () => controller.abort();
+  }, [request, workId]);
+
+  const openRun = useCallback((id = '') => {
+    setRunId(id);
+    const query = new URLSearchParams(window.location.search);
+    if (id) query.set('run', id); else query.delete('run');
+    window.history.replaceState(null, '', quickLink(workId, query));
+  }, [workId]);
+
+  const showRun = useCallback((run: AgentRunSummary, open?: boolean) => {
+    setRuns(current => current.some(item => item.id === run.id)
+      ? current.map(item => item.id === run.id ? run : item) : [run, ...current].slice(0, 20));
+    if (open) openRun(run.id);
+  }, [openRun]);
 
   async function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -48,6 +71,7 @@ export function AgentPlanPanel({ workId, request, documentRevision }: {
     try {
       const plan = await request<Plan>(`${campaignApi(workId)}/agent/plan`, jsonRequest('POST', { goal, outputs: selected }));
       setResult({ plan, documentRevision });
+      openRun();
     } catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
   }
@@ -72,7 +96,19 @@ export function AgentPlanPanel({ workId, request, documentRevision }: {
       <button className="primary" disabled={busy}>{busy ? '계획 확인 중…' : plan ? '계획 다시 보기' : '계획 미리보기'}</button>
     </form>
     <AlertModal message={error} />
-    {result && result.documentRevision !== documentRevision ? <p role="status">자료 상태가 바뀌었습니다. 계획을 다시 확인해 주세요.</p>
+    {!!runs.length && <section className="spaced-section" aria-labelledby="agent-runs-title">
+      <h3 id="agent-runs-title">최근 실행</h3>
+      <ul className="plain-list">{runs.map(run => <li className="work-list-row" key={run.id}>
+        <strong>{run.goal || run.outputs.map(output => outputs[output as Output]).join(' · ')}</strong>
+        <span className="subtle">{agentRunStates[run.status]} · {new Date(run.created_at).toLocaleString()}</span>
+        <button type="button" disabled={run.id === runId} onClick={() => openRun(run.id)}>
+          {run.id === runId ? '열려 있는 실행' : '이어서 보기'}
+        </button>
+      </li>)}</ul>
+    </section>}
+    {runId ? <CampaignProposals key={runId} campaignId={workId} request={request} quickTool="agent"
+      agentRunId={runId} onAgentRun={showRun} />
+      : result && result.documentRevision !== documentRevision ? <p role="status">자료 상태가 바뀌었습니다. 계획을 다시 확인해 주세요.</p>
       : plan && <div className="spaced-section">
         <p role="status">{plan.message}</p>
         {!!plan.steps.length && <section aria-labelledby="agent-steps-title">
@@ -106,7 +142,7 @@ export function AgentPlanPanel({ workId, request, documentRevision }: {
           </li>)}</ul>
         </section>}
         {plan.status === 'ready' && <CampaignProposals campaignId={workId} request={request} quickTool="agent"
-          documentRevision={documentRevision} plannedOutputs={plan.outputs.map(output => output.id)} />}
+          documentRevision={documentRevision} plannedOutputs={plan.outputs.map(output => output.id)} agentGoal={goal.trim()} onAgentRun={showRun} />}
       </div>}
   </section>;
 }

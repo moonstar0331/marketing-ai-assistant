@@ -610,7 +610,29 @@ class Generation:
         with transaction(self.database) as db:
             db.execute("UPDATE generation_requests SET status = 'failed', error = '실행이 중단되었습니다. 다시 요청해 주세요.' WHERE status = 'running'")
             db.execute("""UPDATE generation_requests SET status = 'failed', error = '앱을 다시 열었습니다. GPT 전송을 새로 확인해 주세요.'
-                          WHERE provider = 'openai' AND status = 'queued'""")
+                          WHERE provider = 'openai' AND (status = 'queued' OR (status = 'preview' AND id IN (
+                              SELECT generation_request_id FROM agent_run_steps)))""")
+
+    async def _request_output(self, run):
+        if run["provider"] == "openai":
+            return await self._send_external(run["campaign_id"], run["id"])
+        context = run["context"]
+        messages, schema = self.messages(context), _schema(context, run["purpose"])
+        try:
+            return await self.generate(messages, schema)
+        except (httpx.ConnectError, httpx.TimeoutException, OSError, TimeoutError):
+            if not context.get("agent_workflow"):
+                raise
+            with transaction(self.database) as db:
+                self._check_model(run)
+                self._check_context(db, run["campaign_id"], context)
+                retry = db.execute("""UPDATE agent_run_steps SET local_retried_at = ?
+                                      WHERE generation_request_id = ? AND local_retried_at IS NULL
+                                      AND EXISTS (SELECT 1 FROM generation_requests WHERE id = ? AND status = 'running')""",
+                                   (now(), run["id"], run["id"])).rowcount
+                if not retry:
+                    raise
+            return await self.generate(messages, schema)
 
     async def run(self):
         while True:
@@ -638,9 +660,7 @@ class Generation:
             if run["provider"] == "demo":
                 output, usage = _demo(context, purpose), {"input_tokens": 0, "output_tokens": 0}
             else:
-                request = (self._send_external(run["campaign_id"], run["id"]) if run["provider"] == "openai"
-                           else self.generate(self.messages(context), _schema(context, purpose)))
-                task = asyncio.create_task(request)
+                task = asyncio.create_task(self._request_output(run))
                 try:
                     while not task.done():
                         await asyncio.wait({task}, timeout=0.4)

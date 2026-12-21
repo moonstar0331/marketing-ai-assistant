@@ -153,6 +153,7 @@ class CampaignWorkflow:
     def preview(self, campaign_id, channels, provider, source_ids, authorize_sources, launch_package=False, *,
                 agent_workflow=False, db=None):
         return_proposals = db is None
+        generated = []
         with (nullcontext(db) if db is not None else transaction(self.database)) as db:
             self._campaign(db, campaign_id)
             facts = None
@@ -190,13 +191,16 @@ class CampaignWorkflow:
                     db.execute("""INSERT INTO campaign_proposal_drafts VALUES (?, ?, ?)
                                   ON CONFLICT(campaign_id, channel) DO UPDATE SET draft_id = excluded.draft_id""",
                                (campaign_id, channel, draft_id))
-                self.generation.preview(campaign_id, "draft", provider, draft_id, DIRECTIONS[channel], facts, source_ids,
-                                        None, workflow=True, launch_package=launch_package, agent_workflow=agent_workflow, db=db)
+                generated.append(self.generation.preview(
+                    campaign_id, "draft", provider, draft_id, DIRECTIONS[channel], facts, source_ids, None,
+                    workflow=True, launch_package=launch_package, agent_workflow=agent_workflow, db=db,
+                ))
         if return_proposals:
             return self.proposals(campaign_id, launch_package, agent_workflow=agent_workflow)
+        return generated
 
-    def feedback(self, campaign_id, channel, request_id, feedback, variant_index=None):
-        with transaction(self.database) as db:
+    def feedback(self, campaign_id, channel, request_id, feedback, variant_index=None, *, db=None):
+        with (nullcontext(db) if db is not None else transaction(self.database)) as db:
             draft = self._linked_draft(db, campaign_id, channel)
             run = self.generation.row(db, campaign_id, request_id)
             if not draft or run["draft_id"] != draft["id"] or run["status"] != "succeeded" or not run["context"].get("workflow"):
@@ -273,8 +277,9 @@ class CampaignWorkflow:
                 files["검토 전달 목록.txt"] = handoff_checklist(files, details, launch["facts"], questions)
         return zip_outputs(files)
 
-    def start(self, campaign_id, requests, launch_package=False, *, agent_workflow=False):
-        with transaction(self.database) as db:
+    def start(self, campaign_id, requests, launch_package=False, *, agent_workflow=False, db=None):
+        return_proposals = db is None
+        with (nullcontext(db) if db is not None else transaction(self.database)) as db:
             for request in requests:
                 run = self.generation.row(db, campaign_id, request.id)
                 draft = self._linked_draft(db, campaign_id, run["context"]["channel"])
@@ -292,7 +297,8 @@ class CampaignWorkflow:
                         raise Conflict("교재의 확정 사실이 바뀌었습니다. 제안 입력을 다시 미리 봐 주세요.")
                 self.drafts.require_current(draft, run["base_revision_id"])
                 self.generation.transition(campaign_id, request.id, True, request.confirmation, db=db)
-        return self.proposals(campaign_id, launch_package, agent_workflow=agent_workflow)
+        if return_proposals:
+            return self.proposals(campaign_id, launch_package, agent_workflow=agent_workflow)
 
     def _fact_ids(self, db, campaign_id, source_ids):
         return [fact["confirmed"]["id"] for fact in self.generation.facts.table(campaign_id, db)
@@ -300,9 +306,10 @@ class CampaignWorkflow:
 
     @staticmethod
     def _replace_preview(db, draft_id):
-        pending = db.execute("""SELECT status FROM generation_requests WHERE draft_id = ?
-                                AND status IN ('preview', 'queued', 'running')""", (draft_id,)).fetchall()
-        if any(item["status"] in PENDING - {"preview"} for item in pending):
+        pending = db.execute("""SELECT g.status, s.run_id FROM generation_requests g
+                                LEFT JOIN agent_run_steps s ON s.generation_request_id = g.id
+                                WHERE g.draft_id = ? AND g.status IN ('preview', 'queued', 'running')""", (draft_id,)).fetchall()
+        if any(item["status"] in PENDING - {"preview"} or item["run_id"] is not None for item in pending):
             raise Conflict("이 문구의 제안이 진행 중입니다. 완료 후 다시 요청해 주세요.")
         db.execute("""UPDATE generation_requests SET status = 'cancelled'
                       WHERE draft_id = ? AND status = 'preview' AND json_extract(context, '$.workflow') = 1""", (draft_id,))

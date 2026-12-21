@@ -14,9 +14,12 @@ from fastapi.testclient import TestClient
 from app.api.sessions import Sessions
 from app.config import Settings
 from app.db import database
+from app.db.catalog import Catalog
 from app.db.recovery import Recovery
 from app.db.workspace import Workspace
 from app.main import create_app
+from app.services.drafts import Drafts
+from app.services.facts import Facts
 
 ORIGIN = "http://127.0.0.1:8765"
 
@@ -146,6 +149,39 @@ class RecoveryTests(unittest.TestCase):
         with database.connection(workspace.database) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], database.SCHEMA_VERSION)
         self.assertEqual(recovery.restore_previous(), 3)
+
+    def test_schema_13_workspace_and_backup_upgrade_to_14_and_can_roll_back(self):
+        old = Workspace(self.root / "version-13")
+        old.directory.mkdir()
+        with database.connection(old.database) as db, db:
+            database.migrate(db, 13)
+        work = Catalog(old.database).create_quick("보존할 빠른 작업")
+        drafts = Drafts(old.database, Facts(old.database))
+        draft = drafts.create(work["id"], "banner15")
+        revision = draft["revision"]
+        saved = drafts.save(work["id"], draft["id"], revision["id"], {"copy": "기존 배너"}, revision["rules"], [], "기존 편집")
+        recovery = Recovery(old)
+        archive = self.root / "version-13.zip"
+        archive.write_bytes(recovery.backup().read_bytes())
+        with recovery.exclusive_workspace():
+            recovery.start()
+        restored = Workspace(self.root / "restored-14")
+        restore = Recovery(restored)
+        restore.queue(archive)
+        with restore.exclusive_workspace():
+            restore.start()
+        for workspace in (old, restored):
+            with database.connection(workspace.database) as db:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 14)
+                self.assertEqual(db.execute("SELECT count(*) FROM agent_runs").fetchone()[0], 0)
+                self.assertIsNone(db.execute("PRAGMA foreign_key_check").fetchone())
+            draft_store = Drafts(workspace.database, Facts(workspace.database))
+            self.assertEqual(draft_store.detail(work["id"], draft["id"])["revision"], saved["revision"])
+        self.assertEqual(recovery.restore_previous(), 13)
+        with database.connection(old.database) as db:
+            database.migrate(db, 13)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 13)
+        self.assertEqual(drafts.detail(work["id"], draft["id"])["revision"], saved["revision"])
 
 
 if __name__ == "__main__":

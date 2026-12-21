@@ -22,6 +22,16 @@ export type CampaignOverview = {
 type Proposal = {
   channel: string; label: string; fields: Record<string, string>;
   run: GenerationRun | null; previous: GenerationRun | null; revision_id: number | null;
+  attempt?: number; local_retried?: boolean;
+};
+export type AgentRunSummary = {
+  id: string; goal: string; created_at: string; outputs: string[];
+  status: 'preview' | 'running' | 'review_ready' | 'needs_attention' | 'cancelled';
+};
+type AgentExecution = AgentRunSummary & { proposals: Proposal[] };
+export const agentRunStates: Record<AgentRunSummary['status'], string> = {
+  preview: '제안 입력 확인 대기', running: '초안 작성 중', review_ready: '검토 준비',
+  needs_attention: '확인 필요', cancelled: '실행 취소',
 };
 type LaunchContext = {
   facts: (Fact & { confirmed: (Candidate & { source: Highlight }) | null })[];
@@ -65,33 +75,52 @@ export function CampaignSummary({ campaignId, overview, processing, quickTool }:
   </section>;
 }
 
-export function CampaignProposals({ campaignId, request, quickTool, documentRevision, plannedOutputs }: {
+export function CampaignProposals({ campaignId, request, quickTool, documentRevision, plannedOutputs, agentRunId, agentGoal, onAgentRun }: {
   campaignId: string; request: RequestApi; quickTool?: string; documentRevision?: string; plannedOutputs?: string[];
+  agentRunId?: string; agentGoal?: string; onAgentRun?: (run: AgentRunSummary, open?: boolean) => void;
 }) {
   const campaign = campaignApi(campaignId);
   const path = `${campaign}/workflow`;
   const agent = quickTool === 'agent';
+  const agentPath = `${campaign}/agent/runs`;
+  const runPath = agentRunId ? `${agentPath}/${encodeURIComponent(agentRunId)}` : undefined;
   const agentOutputs = plannedOutputs?.join(',') ?? '';
   const launchPackage = quickTool === 'launch' || agent;
   const quickSingle = Boolean(quickTool && !launchPackage);
-  const launchQuery = agent ? '?launch_package=true&agent_workflow=true' : launchPackage ? '?launch_package=true' : '';
+  const launchQuery = launchPackage ? '?launch_package=true' : '';
   const [launch, setLaunch] = useState<LaunchContext>();
   const [downloads, setDownloads] = useState<Record<string, LaunchSelection>>({});
   const [overview, setOverview] = useState<CampaignOverview>();
   const [items, setItems] = useState<Proposal[]>([]);
   const [providerChoice, setProvider] = useState<GenerationProvider | ''>('');
   const [agentModels, setAgentModels] = useState<AgentModels>();
+  const [agentExecution, setAgentExecution] = useState<AgentExecution>();
   const [sourceChoice, setSourceChoice] = useState<number[]>();
   const [chosen, setChosen] = useState<Set<string>>();
   const [granted, setGranted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const previewArea = useRef<HTMLElement>(null);
-  const focusPreview = useRef(false);
+  const focusPreview = useRef(Boolean(agentRunId));
   const overviewRequest = useRef(0);
+  const requestKeys = useRef(new Map<string, string>());
 
-  const refresh = useCallback(() => request<Proposal[]>(`${path}/proposals${launchQuery}`).then(setItems), [path, launchQuery, request]);
+  const display = useCallback((result: Proposal[] | AgentExecution, open?: boolean) => {
+    if (Array.isArray(result)) setItems(result);
+    else {
+      setItems(result.proposals);
+      setAgentExecution(result);
+      onAgentRun?.(result, open);
+    }
+  }, [onAgentRun]);
+  const load = useCallback(() => {
+    if (runPath) return request<AgentExecution>(runPath);
+    if (agent) return Promise.resolve([] as Proposal[]);
+    return request<Proposal[]>(`${path}/proposals${launchQuery}`);
+  }, [agent, path, launchQuery, request, runPath]);
+  const refresh = useCallback(() => load().then(display), [display, load]);
   const readOverview = useCallback(async () => {
+    if (runPath) return;
     const currentRequest = ++overviewRequest.current;
     const [value, launchContext, models] = await Promise.all([
       request<CampaignOverview>(`${path}/overview`),
@@ -103,7 +132,7 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
     setLaunch(launchContext);
     setAgentModels(models);
     if (!agent) setProvider(current => current || (value.external.available ? 'openai' : value.is_demo ? 'demo' : ''));
-  }, [agent, agentOutputs, campaign, path, launchPackage, request]);
+  }, [agent, agentOutputs, campaign, path, launchPackage, request, runPath]);
   useEffect(() => {
     const read = () => void Promise.all([readOverview(), refresh()]).catch(error => setError(errorMessage(error)));
     read();
@@ -114,8 +143,7 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
     if (documentRevision && !agent) void readOverview().catch(error => setError(errorMessage(error)));
   }, [agent, documentRevision, readOverview]);
 
-  const visibleItems = agent ? items.filter(item => plannedOutputs?.includes(item.channel))
-    : quickSingle ? items.filter(item => item.channel === quickTool) : items;
+  const visibleItems = quickSingle ? items.filter(item => item.channel === quickTool) : items;
   const writing = visibleItems.some(item => item.run?.status === 'queued' || item.run?.status === 'running');
   useEffect(() => {
     if (!writing) return;
@@ -123,14 +151,14 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
     let timer: number;
     const poll = async () => {
       try {
-        const value = await request<Proposal[]>(`${path}/proposals${launchQuery}`);
-        if (active) setItems(value);
+        const value = await load();
+        if (active) display(value);
       } catch (error) { if (active) setError(errorMessage(error)); }
       if (active) timer = window.setTimeout(poll, 900);
     };
     timer = window.setTimeout(poll, 600);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [writing, path, launchQuery, request]);
+  }, [writing, display, load]);
 
   const previews = visibleItems.filter(item => item.run?.status === 'preview');
   const provider = agent ? (previews[0]?.run?.provider || providerChoice || agentModels?.recommended || '') : providerChoice;
@@ -185,12 +213,22 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
     finally { setBusy(false); }
   }
 
+  function withRequestKey<T extends object>(input: T) {
+    const signature = JSON.stringify(input);
+    const key = requestKeys.current.get(signature) ?? crypto.randomUUID();
+    requestKeys.current.set(signature, key);
+    return { ...input, request_key: key };
+  }
+
   function createPreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void act(async () => {
-      const result = await request<Proposal[]>(agent ? `${campaign}/agent/preview` : `${path}/proposals/preview`, jsonRequest('POST', agent ? {
-        outputs: [...selected], provider, source_ids: sourceIds,
-      } : {
+      if (agent) {
+        const input = withRequestKey({ goal: agentGoal ?? '', outputs: [...selected], provider, source_ids: sourceIds });
+        display(await request<AgentExecution>(agentPath, jsonRequest('POST', input)), true);
+        return;
+      }
+      const result = await request<Proposal[]>(`${path}/proposals/preview`, jsonRequest('POST', {
         channels: [...selected], provider, source_ids: sourceIds, authorize_sources: needsPermission && (granted || quickLocal),
         launch_package: launchPackage,
       }));
@@ -210,7 +248,9 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
   }
 
   async function start(requests: { id: string; confirmation: string | null }[]) {
-    setItems(await request<Proposal[]>(`${path}/proposals/start${launchQuery}`, jsonRequest('POST', { requests })));
+    const body = jsonRequest('POST', { requests });
+    if (runPath) display(await request<AgentExecution>(`${runPath}/confirm`, body));
+    else setItems(await request<Proposal[]>(`${path}/proposals/start${launchQuery}`, body));
   }
 
   async function send() {
@@ -218,6 +258,10 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
   }
 
   async function feedback(item: Proposal, run: GenerationRun, text: string, variantIndex?: number) {
+    if (runPath) {
+      await retry(item, run, text, variantIndex);
+      return;
+    }
     await act(async () => {
       const result = await request<GenerationRun>(`${path}/proposals/${item.channel}/feedback`, jsonRequest('POST', {
         request_id: run.id, text, variant_index: variantIndex,
@@ -225,6 +269,15 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
       setItems(list => list.map(current => current.channel === item.channel ? { ...current, previous: run, run: result } : current));
       if (quickSingle && run.provider === 'local') await start([{ id: result.id, confirmation: null }]);
       else focusPreview.current = true;
+    });
+  }
+
+  async function retry(item: Proposal, run: GenerationRun, feedback?: string, variantIndex?: number) {
+    if (!runPath) return;
+    await act(async () => {
+      const input = withRequestKey({ request_id: run.id, feedback, variant_index: variantIndex });
+      focusPreview.current = true;
+      display(await request<AgentExecution>(`${runPath}/steps/${encodeURIComponent(item.channel)}/retry`, jsonRequest('POST', input)));
     });
   }
 
@@ -236,12 +289,21 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
   return <>
     <section className="form-stack" aria-labelledby="proposal-title">
       <div className="section-heading">
-        <h2 id="proposal-title">{agent ? '계획대로 초안 만들기' : launchPackage ? '출간 홍보 묶음' : quickTool ? visibleItems[0]?.label ?? 'AI 제안' : '교재 자료로 AI 제안 만들기'}</h2>
+        <h2 id="proposal-title">{agent ? (runPath ? '실행 상태와 결과' : '계획대로 초안 만들기') : launchPackage ? '출간 홍보 묶음'
+          : quickTool ? visibleItems[0]?.label ?? 'AI 제안' : '교재 자료로 AI 제안 만들기'}</h2>
         {!quickTool && <a href={original}>자료 요약으로 돌아가기</a>}
       </div>
-      {overview && !highlights.length && (quickTool ? <p>올린 자료에서 아직 사용할 문장을 찾지 못했습니다. 위에서 파일의 처리 상태를 확인해 주세요.</p>
+      {runPath && !agentExecution && !error && <p role="status">저장된 실행을 불러오는 중입니다.</p>}
+      {agentExecution && <div className="actions">
+        <span className="chip" role="status">{agentRunStates[agentExecution.status]}</span>
+        {(agentExecution.status === 'running' || agentExecution.status === 'preview') &&
+          <button type="button" disabled={busy} onClick={() => void act(async () => {
+            display(await request<AgentExecution>(`${runPath}/cancel`, { method: 'POST' }));
+          })}>남은 작업 취소</button>}
+      </div>}
+      {!runPath && overview && !highlights.length && (quickTool ? <p>올린 자료에서 아직 사용할 문장을 찾지 못했습니다. 위에서 파일의 처리 상태를 확인해 주세요.</p>
         : <p>먼저 <a href={original}>교재 자료를 올리고</a> 텍스트 처리가 끝날 때까지 기다려 주세요.</p>)}
-      {launchPackage && launch && <div className="launch-facts">
+      {!runPath && launchPackage && launch && <div className="launch-facts">
         <p><a href={facts}>교재 정보 확인</a> · 확정한 정보 {launch.facts.filter(fact => fact.confirmed).length}개</p>
         {launchBlocked && <p role="status">교재 정보에서 교재명과 판본이 서로 다른 후보를 확인하고, 이번 제안에 쓸 사실을 저장하세요.</p>}
         <ul className="stats" aria-label="확정한 교재 정보">
@@ -250,7 +312,7 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
           </li>)}
         </ul>
       </div>}
-      {!!overview && (!!highlights.length || !!fixedSources.size) && <form className="form-stack" onSubmit={createPreview}>
+      {!runPath && !!overview && (!!highlights.length || !!fixedSources.size) && <form className="form-stack" onSubmit={createPreview}>
         {!quickTool && <Keywords words={overview.keywords} />}
         {!agent && !quickSingle && <fieldset className="guided-channels"><legend>만들 산출물</legend>
           {items.map(item => <label className="check" key={item.channel}>
@@ -332,12 +394,15 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
       </button></div>
     </section>}
     {writing && <p className="spaced" role="status">AI가 선택한 문구를 작성 중입니다. 완료되는 제안부터 표시합니다.</p>}
-    <div className={quickSingle ? 'quick-proposal' : 'campaign-proposal-grid'}>{visibleItems.filter(item => !quickTool || item.run).map(item => <ProposalCard
+    <div className={quickSingle ? 'quick-proposal' : 'campaign-proposal-grid'}>{visibleItems.filter(item => !quickTool || item.run || agent).map(item => <ProposalCard
       key={item.channel} item={item} busy={busy} quickTool={quickTool}
       downloadChoice={downloads[item.channel]}
       chooseDownload={launchPackage && availableDownloads.some(run => run?.context.channel === item.channel)
         ? choice => selectDownload(item.channel, choice) : undefined}
-      campaignId={campaignId} sendFeedback={(run, text, variantIndex) => feedback(item, run, text, variantIndex)}
+      campaignId={campaignId} sendFeedback={!agent || (agentExecution?.status !== 'cancelled' && item.run?.status === 'succeeded')
+        ? (run, text, variantIndex) => feedback(item, run, text, variantIndex) : undefined}
+      retry={agentExecution?.status !== 'cancelled' && runPath && (item.run?.status === 'failed' || item.run?.status === 'cancelled')
+        ? run => retry(item, run) : undefined}
       download={run => act(async () => {
         const blob = await request<Blob>(`${path}/proposals/${run.id}/docx`);
         downloadBlob(blob, `${item.label} 초안.docx`);
@@ -360,8 +425,9 @@ export function CampaignProposals({ campaignId, request, quickTool, documentRevi
   </>;
 }
 
-function ProposalCard({ item, campaignId, busy, quickTool, sendFeedback, apply, cancel, download, downloadChoice, chooseDownload }: {
-  item: Proposal; campaignId: string; busy: boolean; sendFeedback: (run: GenerationRun, text: string, variantIndex?: number) => Promise<void>;
+function ProposalCard({ item, campaignId, busy, quickTool, sendFeedback, retry, apply, cancel, download, downloadChoice, chooseDownload }: {
+  item: Proposal; campaignId: string; busy: boolean; sendFeedback?: (run: GenerationRun, text: string, variantIndex?: number) => Promise<void>;
+  retry?: (run: GenerationRun) => Promise<void>;
   quickTool?: string; apply: (run: GenerationRun, variantIndex?: number) => Promise<void>; cancel: (run: GenerationRun) => Promise<void>;
   downloadChoice?: LaunchChoice; chooseDownload?: (choice?: LaunchSelection) => void;
   download: (run: GenerationRun) => Promise<void>;
@@ -377,12 +443,18 @@ function ProposalCard({ item, campaignId, busy, quickTool, sendFeedback, apply, 
   useEffect(() => { setNotes(''); setCopyStatus(''); }, [result?.id]);
   const run = item.run;
   const working = !!run && ['preview', 'running', 'queued'].includes(run.status);
-  const editLink = run?.draft_id && editorLink(campaignId, Boolean(quickTool), new URLSearchParams({ draft: run.draft_id }));
+  const editDraft = result?.draft_id ?? run?.draft_id;
+  const editLink = editDraft && editorLink(campaignId, Boolean(quickTool), new URLSearchParams({ draft: editDraft }));
   return <section className="task-panel form-stack proposal-card" aria-label={`${item.label} 제안`}>
     <div className="section-heading"><h3>{item.label}</h3>{run && <span className="chip proposal-state" data-status={run.status}>{statuses[run.status]}</span>}</div>
     {run?.error && <AlertModal key={run.id} title={`${item.label} 제안 오류`} message={run.error} />}
+    {item.attempt && <p className="subtle">채널 실행 {item.attempt}회{item.local_retried && ' · 로컬 연결 재시도 1회'}</p>}
+    {item.attempt && !run && <p>원래 편집본을 열 수 없습니다. 휴지통에서 복원한 뒤 확인해 주세요.</p>}
+    {run && retry && <button type="button" disabled={busy} onClick={() => void retry(run)}>이 채널 다시 준비</button>}
+    {item.attempt && run?.external_dispatched_at && ['failed', 'cancelled'].includes(run.status) &&
+      <p>GPT 전송 단계에 도달했습니다. 저장된 결과가 없어 다시 요청하려면 새 입력을 확인하고 동의해야 합니다.</p>}
     {run && ['running', 'queued'].includes(run.status) && <button type="button" disabled={busy} className="ghost" onClick={() => void cancel(run)}>제안 요청 취소</button>}
-    {!result && !working && <p className="empty">선택한 자료로 첫 제안을 만들 수 있습니다.</p>}
+    {!item.attempt && !result && !working && <p className="empty">선택한 자료로 첫 제안을 만들 수 있습니다.</p>}
     {result?.result?.fields && <>
       {run !== result && <p className="subtle">마지막으로 완료한 제안</p>}
       {result.context.revision_feedback && <p className="subtle">반영을 요청한 피드백 · {result.context.question}</p>}
@@ -396,7 +468,8 @@ function ProposalCard({ item, campaignId, busy, quickTool, sendFeedback, apply, 
       </div>)}
       <details><summary>{variants ? `${selected + 1}번 후보의 인용 근거와 확인 사항` : '인용 근거와 확인 사항'}</summary>
         <ul>{result.context.sources.filter(source => citations.includes(source.revision_id)).map(source =>
-          <li key={source.revision_id}><a href={evidenceLink(source, quickTool)}>{source.filename} · {sourceLabel(source.locator)}</a></li>)}</ul>
+          <li key={source.revision_id}><a href={evidenceLink(source, quickTool)} target={quickTool === 'agent' ? '_blank' : undefined}
+            rel={quickTool === 'agent' ? 'noreferrer' : undefined}>{source.filename} · {sourceLabel(source.locator)}</a></li>)}</ul>
         {result.result.questions.map(question => <p key={question}>{question}</p>)}
       </details>
       {chooseDownload && <label className="check">
@@ -432,7 +505,7 @@ function ProposalCard({ item, campaignId, busy, quickTool, sendFeedback, apply, 
           : <span>편집본이 바뀌었습니다. 다시 제안받아 적용하세요.</span>}
         {editLink && <a href={editLink}>편집·검토·내보내기</a>}
       </div>}
-      {result.provider !== 'demo' && <form className="form-stack" onSubmit={event => {
+      {sendFeedback && result.provider !== 'demo' && <form className="form-stack" onSubmit={event => {
         event.preventDefault();
         void sendFeedback(result, notes, variants ? selected : undefined);
       }}>

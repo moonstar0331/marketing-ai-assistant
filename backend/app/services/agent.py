@@ -1,12 +1,18 @@
+import json
 import re
 import unicodedata
 from typing import Literal
+from uuid import uuid4
 
+from app.db import agent_runs
+from app.db.catalog import now
 from app.db.database import connection, transaction
 from app.db.documents import Conflict, Documents
 from app.services.campaign_workflow import CampaignWorkflow
 from app.services.channels import BANNER_CHANNELS, CHANNELS, PRESS_REQUEST
+from app.services.external_policy import text_digest
 from app.services.facts import AGENT_REVIEW_FIELDS, agent_review_blocker
+from app.services.generation import PENDING
 
 Output = Literal["press_request", "banner15", "banner21"]
 Provider = Literal["local", "openai"]
@@ -152,14 +158,159 @@ class Agent:
 
     def preview(self, campaign_id: str, outputs: list[Output], provider: Provider, source_ids: list[int]):
         with transaction(self.documents.database) as db:
-            launch = self.workflow.launch_context(campaign_id, db)
-            if message := agent_review_blocker(launch):
-                raise Conflict(message)
-            if any(version["status"] in {"queued", "running"} for version in self._active_versions(campaign_id, db)):
-                raise Conflict("참고자료 처리가 끝나면 업무 계획과 사용할 원문을 다시 확인해 주세요.")
-            self.workflow.preview(campaign_id, outputs, provider, source_ids, False, launch_package=True,
-                                  agent_workflow=True, db=db)
+            self._preview(db, campaign_id, outputs, provider, source_ids)
         return self.workflow.proposals(campaign_id, launch_package=True, agent_workflow=True)
+
+    def _preview(self, db, campaign_id, outputs, provider, source_ids):
+        launch = self.workflow.launch_context(campaign_id, db)
+        if message := agent_review_blocker(launch):
+            raise Conflict(message)
+        if any(version["status"] in {"queued", "running"} for version in self._active_versions(campaign_id, db)):
+            raise Conflict("참고자료 처리가 끝나면 업무 계획과 사용할 원문을 다시 확인해 주세요.")
+        return self.workflow.preview(campaign_id, outputs, provider, source_ids, False, launch_package=True,
+                                     agent_workflow=True, db=db)
+
+    @staticmethod
+    def _require_quick(db, campaign_id):
+        if not db.execute("SELECT 1 FROM campaigns WHERE id = ? AND quick = 1 AND deleted_at IS NULL", (campaign_id,)).fetchone():
+            raise KeyError(campaign_id)
+
+    @staticmethod
+    def _link_step(db, run_id, request_key, attempt, generated):
+        db.execute("""INSERT INTO agent_run_steps (run_id, channel, attempt, request_key, generation_request_id)
+                      VALUES (?, ?, ?, ?, ?)""",
+                   (run_id, generated["context"]["channel"], attempt, request_key, generated["id"]))
+
+    def create_run(self, campaign_id, request_key, goal, outputs, provider, source_ids):
+        outputs, question = _outputs(goal, outputs)
+        if question:
+            raise Conflict(question)
+        source_ids = list(dict.fromkeys(source_ids))
+        signature = text_digest(json.dumps([goal, outputs, provider, source_ids], ensure_ascii=False))
+        with transaction(self.documents.database) as db:
+            self._require_quick(db, campaign_id)
+            existing = db.execute("SELECT * FROM agent_runs WHERE campaign_id = ? AND request_key = ?",
+                                  (campaign_id, request_key)).fetchone()
+            if existing:
+                if existing["input_signature"] != signature:
+                    raise Conflict("요청 내용이 바뀌었습니다. 업무 계획을 다시 확인해 주세요.")
+                return self._run_detail(db, existing)
+            active = agent_runs.active_run(db, campaign_id)
+            if active:
+                if active["input_signature"] == signature:
+                    return self._run_detail(db, active)
+                raise Conflict("이 빠른 작업에 진행 중인 실행이 있습니다. 최근 실행을 이어서 열어 확인해 주세요.")
+            run_id = str(uuid4())
+            db.execute("INSERT INTO agent_runs (id, campaign_id, request_key, input_signature, goal, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                       (run_id, campaign_id, request_key, signature, goal, now()))
+            for generated in self._preview(db, campaign_id, outputs, provider, source_ids):
+                self._link_step(db, run_id, request_key, 1, generated)
+            return self._run_detail(db, agent_runs.get_run(db, campaign_id, run_id))
+
+    @staticmethod
+    def _run_summary(row, steps):
+        statuses = {step["status"] if not step["deleted_at"] else "unavailable" for step in steps}
+        if row["cancelled_at"]:
+            status = "cancelled"
+        elif statuses.intersection({"running", "queued"}):
+            status = "running"
+        elif "preview" in statuses:
+            status = "preview"
+        else:
+            status = "review_ready" if statuses == {"succeeded"} else "needs_attention"
+        return {"id": row["id"], "goal": row["goal"], "created_at": row["created_at"], "status": status,
+                "outputs": [channel for channel in OUTPUTS if any(step["channel"] == channel for step in steps)]}
+
+    def _run_detail(self, db, row):
+        steps = agent_runs.latest_steps(db, row["id"])
+        campaign_id = row["campaign_id"]
+        proposals = []
+        for step in sorted(steps, key=lambda step: OUTPUTS.index(step["channel"])):
+            channel = step["channel"]
+            run = None if step["deleted_at"] else self.workflow.generation.row(db, campaign_id, step["generation_request_id"])
+            previous = None
+            if not run or run["status"] != "succeeded":
+                prior = db.execute("""SELECT g.id FROM agent_run_steps s JOIN generation_requests g ON g.id = s.generation_request_id
+                                      JOIN drafts d ON d.id = g.draft_id WHERE s.run_id = ? AND s.channel = ?
+                                      AND d.deleted_at IS NULL AND g.status = 'succeeded' ORDER BY s.attempt DESC LIMIT 1""",
+                                   (row["id"], channel)).fetchone()
+                if prior:
+                    previous = self.workflow.generation.row(db, campaign_id, prior["id"])
+            proposals.append({"channel": channel, "label": CHANNELS[channel].name, "fields": CHANNELS[channel].fields,
+                              "run": run, "previous": previous, "revision_id": step["current_revision_id"] if run else None,
+                              "attempt": step["attempt"], "local_retried": step["local_retried_at"] is not None})
+        return {**self._run_summary(row, steps), "proposals": proposals}
+
+    def runs(self, campaign_id):
+        with connection(self.documents.database) as db:
+            db.execute("BEGIN")
+            self._require_quick(db, campaign_id)
+            rows = db.execute("SELECT * FROM agent_runs WHERE campaign_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 20",
+                              (campaign_id,)).fetchall()
+            return [self._run_summary(row, agent_runs.latest_steps(db, row["id"])) for row in rows]
+
+    def run(self, campaign_id, run_id):
+        with connection(self.documents.database) as db:
+            db.execute("BEGIN")
+            self._require_quick(db, campaign_id)
+            return self._run_detail(db, agent_runs.get_run(db, campaign_id, run_id))
+
+    def confirm(self, campaign_id, run_id, requests):
+        with transaction(self.documents.database) as db:
+            self._require_quick(db, campaign_id)
+            row = agent_runs.get_run(db, campaign_id, run_id)
+            if row["cancelled_at"]:
+                raise Conflict("취소한 실행입니다. 새 계획에서 초안을 요청해 주세요.")
+            steps = {step["generation_request_id"]: step for step in agent_runs.latest_steps(db, run_id)}
+            pending = {}
+            for request in requests:
+                step = steps.get(request.id)
+                if step is None or step["deleted_at"]:
+                    raise Conflict("이 실행에서 현재 미리 본 제안을 선택해 주세요.")
+                if step["status"] == "preview":
+                    pending.setdefault(request.id, request)
+                elif step["status"] not in {"queued", "running", "succeeded"}:
+                    raise Conflict("미리보기를 다시 만든 뒤 요청해 주세요.")
+            if pending:
+                self.workflow.start(campaign_id, pending.values(), True, agent_workflow=True, db=db)
+            return self._run_detail(db, row)
+
+    def retry(self, campaign_id, run_id, channel, request_key, request_id, feedback=None, variant_index=None):
+        with transaction(self.documents.database) as db:
+            self._require_quick(db, campaign_id)
+            row = agent_runs.get_run(db, campaign_id, run_id)
+            if row["cancelled_at"]:
+                raise Conflict("취소한 실행입니다. 새 계획에서 초안을 요청해 주세요.")
+            if db.execute("SELECT 1 FROM agent_run_steps WHERE run_id = ? AND channel = ? AND request_key = ?",
+                          (run_id, channel, request_key)).fetchone():
+                return self._run_detail(db, row)
+            active = agent_runs.active_run(db, campaign_id)
+            if active and active["id"] != run_id:
+                raise Conflict("이 빠른 작업에 다른 실행이 진행 중입니다. 현재 실행을 먼저 확인해 주세요.")
+            step = next((item for item in agent_runs.latest_steps(db, run_id) if item["channel"] == channel), None)
+            allowed = {"succeeded"} if feedback else {"failed", "cancelled"}
+            if not step or step["generation_request_id"] != request_id or step["status"] not in allowed or step["deleted_at"]:
+                raise Conflict("현재 실행 상태를 다시 확인한 뒤 이 채널을 요청해 주세요.")
+            previous = self.workflow.generation.row(db, campaign_id, request_id)
+            if feedback:
+                generated = self.workflow.feedback(campaign_id, channel, request_id, feedback, variant_index, db=db)
+            else:
+                source_ids = [source["revision_id"] for source in previous["context"]["sources"]]
+                generated, = self._preview(db, campaign_id, [channel], previous["provider"], source_ids)
+            self._link_step(db, run_id, request_key, step["attempt"] + 1, generated)
+            return self._run_detail(db, row)
+
+    def cancel(self, campaign_id, run_id):
+        with transaction(self.documents.database) as db:
+            self._require_quick(db, campaign_id)
+            row = agent_runs.get_run(db, campaign_id, run_id)
+            if not row["cancelled_at"]:
+                for step in agent_runs.latest_steps(db, run_id):
+                    if not step["deleted_at"] and step["status"] in PENDING:
+                        self.workflow.generation.transition(campaign_id, step["generation_request_id"], False, db=db)
+                db.execute("UPDATE agent_runs SET cancelled_at = ? WHERE id = ?", (now(), run_id))
+                row = agent_runs.get_run(db, campaign_id, run_id)
+            return self._run_detail(db, row)
 
     @staticmethod
     def _next(question, versions, processing, launch, overview):
