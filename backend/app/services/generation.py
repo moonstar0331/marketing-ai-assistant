@@ -398,7 +398,8 @@ class Generation:
                 if press_format == "gpt":
                     editable = (*editable, "closing")
                 context["fields"] = {key: channel_template.fields[key] for key in editable}
-                context["limits"] = revision["rules"]["limits"]
+                context["limits"] = ({key: channel_template.limits[key] for key in editable}
+                                     if channel == INSTAGRAM else revision["rules"]["limits"])
                 if channel in BANNER_CHANNELS and provider == "openai":
                     context["banner_variant_count"] = BANNER_VARIANT_COUNT
                     context["banner_blocked"] = revision["rules"]["blocked"]
@@ -417,6 +418,8 @@ class Generation:
                                for name, value in prior_result["fields"].items() if name in context["fields"]},
                 }
             input_limit = 38_000 if press_format == "gpt" else 30_000 if workflow and provider == "openai" else 9000 if press_format else 6900
+            if channel == INSTAGRAM and len(instagram_layout.cards) > 4:
+                input_limit = 9500
             if len(self._message(context).encode()) > input_limit:
                 raise Conflict("미리보기의 자료 분량이 큽니다. 발췌나 참고 초안을 줄여 주세요.")
             request_id = str(uuid4())
@@ -532,9 +535,10 @@ class Generation:
                 self.external.require_memo(db, campaign_id, memo)
 
     def _external_payload(self, context, purpose, model):
+        long_post = context.get("channel") == INSTAGRAM and "title5" in context["fields"]
         return self.external.client.payload(self.messages(context), _schema(context, purpose, size_constraints=False),
                                             model, context.get("external_binding", "api_key"),
-                                            output_limit=3600 if context.get("press_format") == "gpt" else 1800)
+                                            output_limit=3600 if context.get("press_format") == "gpt" or long_post else 1800)
 
     @staticmethod
     def _payload_digest(request_id, payload):

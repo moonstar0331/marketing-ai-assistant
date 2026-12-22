@@ -33,7 +33,7 @@ type Source = {
   regions: Record<Role, { crop: Crop; secondary_crop?: Crop; evidence_id: number | null }>; evidence: Evidence[];
 };
 type Inventory = { sources: Source[]; initial: Layout | null; saved: Saved | null; outdated: string[];
-  scanning: boolean; suggestion_id: string | null; suggestion_sources: Evidence[] };
+  scanning: boolean; suggestion_id: string | null; suggestion_sources: Evidence[]; card_limit: number };
 
 function FontOptions({ fonts, selected }: { fonts: InstalledFont[]; selected: string | null }) {
   return <>
@@ -446,7 +446,7 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
         </fieldset>
 
         <fieldset disabled={busy} className="instagram-fields">
-          <legend>카드 편집</legend>
+          <legend>카드 편집 · {layout.cards.length} / {inventory.card_limit}장</legend>
           <label>배경 색상<select value={layout.background}
             onChange={event => change({ ...layout, background: event.currentTarget.value as Layout['background'] })}>
             <option value="auto">표지 색상에 맞춤 · {backgrounds[layout.suggested_background]}</option>
@@ -510,9 +510,11 @@ export function InstagramWorkspace({ campaignId, request, documentRevision }: {
               </div>
             </details>;
           })}
-          {!!sources.length && layout.cards.length < 4 && <button type="button" onClick={() => change({
-            ...layout, cards: [...layout.cards, { role: 'cover', version_id: sources[0].id, crop: sources[0].regions.cover.crop, title: '', text: '' }],
-          })}>카드 추가</button>}
+          {!!sources.length && <button type="button" disabled={layout.cards.length >= inventory.card_limit} onClick={() => {
+            const next: Card = { role: 'cover', version_id: sources[0].id, crop: sources[0].regions.cover.crop, title: '', text: '' };
+            change({ ...layout, cards: [...layout.cards, next] });
+            setCard(layout.cards.length);
+          }}>카드 추가</button>}
           <label>게시글 본문<textarea rows={5} maxLength={1500} value={layout.caption}
             onChange={event => change({ ...layout, caption: event.currentTarget.value })} /></label>
           <label>해시태그<input maxLength={250} placeholder="#교재명 #국어어휘 #중등국어" value={layout.hashtags}

@@ -281,6 +281,56 @@ class InstagramTests(unittest.TestCase):
         self.send("GET", path + f"/suggestions/{inventory['suggestion_id']}/0.jpg", status=409)
         self.send("POST", path + "/export", {"revision_id": revision}, status=409)
 
+    def test_ten_cards_support_editing_generation_and_export(self):
+        base, docs = self.create_work()
+        path = base + "/instagram"
+        response = self.send("GET", path).json()
+        self.assertEqual(response["card_limit"], 10)
+        layout = response["initial"]
+        initial_id = self.send("PUT", path, {"layout": layout, "revision_id": None}).json()["revision_id"]
+        cover = layout["cards"][0]
+        layout["cards"].extend({**cover, "title": f"교재 소개 {index}"} for index in range(5, 11))
+        layout["cards"].reverse()
+        ten_id = self.send("PUT", path, {"layout": layout, "revision_id": initial_id}).json()["revision_id"]
+        too_many = {**layout, "cards": [*layout["cards"], cover]}
+        self.send("PUT", path, {"layout": too_many, "revision_id": ten_id}, status=422)
+        self.assertEqual(len(self.send("GET", path).json()["saved"]["layout"]["cards"]), 10)
+        self.send("GET", path + f"/cards/{ten_id}/10.jpg", status=404)
+
+        version = next(version for group in docs for version in group["versions"] if version["id"] == cover["version_id"])
+        self.send("PATCH", base + f"/versions/{version['id']}", {"approved": True})
+        source_id = self.send("GET", base + "/generation/options").json()["sources"][0]["revision_id"]
+        local_run = self.send("POST", path + "/generation", {
+            "revision_id": ten_id, "provider": "local", "source_ids": [source_id],
+        }, status=201).json()
+        self.assertEqual(len(local_run["context"]["fields"]), 22)
+        self.assertEqual(local_run["context"]["limits"]["text10"], 130)
+        run_path = base + f"/generation/{local_run['id']}"
+        self.send("POST", run_path + "/start")
+        generated = self.wait_run(run_path)["result"]["fields"]
+        self.assertIn("title10", generated)
+        self.send("POST", run_path + "/apply", {"expected_revision_id": ten_id})
+        updated = self.send("GET", path).json()["saved"]
+        self.assertEqual(updated["layout"]["cards"][-1]["title"], generated["title10"])
+
+        self.send("PUT", "/api/gpt/settings", {"enabled": True, "approved": True})
+        self.send("PUT", base + f"/gpt/source/{source_id}", {"allowed": True})
+        external_run = self.send("POST", path + "/generation", {
+            "revision_id": updated["revision_id"], "provider": "openai", "source_ids": [source_id],
+        }, status=201).json()
+        run_path = base + f"/generation/{external_run['id']}"
+        self.send("POST", run_path + "/start", {"external_confirmation": external_run["external_payload_digest"]})
+        external = self.wait_run(run_path)
+        self.assertIn("text10", external["result"]["fields"])
+        self.assertEqual(self.sent[0]["max_output_tokens"], 3600)
+
+        archive_file = self.send("POST", path + "/export", {"revision_id": updated["revision_id"]})
+        with ZipFile(io.BytesIO(archive_file.content)) as archive:
+            filenames = [f"{index:02d}-{card['role']}.jpg" for index, card in enumerate(layout["cards"], 1)]
+            self.assertEqual(archive.namelist(), [*filenames, "게시글 본문.txt", "해시태그.txt"])
+            last = self.send("GET", path + f"/cards/{updated['revision_id']}/9.jpg?download=true")
+            self.assertEqual(archive.read(filenames[-1]), last.content)
+
     def test_models_keep_external_permission_and_request_consent(self):
         base, documents = self.create_work([self.image("필국어-고등필수_940.jpg", 940, "red")])
         path = base + "/instagram"

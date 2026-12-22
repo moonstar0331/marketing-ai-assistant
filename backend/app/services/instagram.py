@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.db.database import connection, transaction
 from app.db.documents import Conflict, Documents
-from app.services.channels import INSTAGRAM, INSTAGRAM_COPY, instagram_hashtags
+from app.services.channels import INSTAGRAM, INSTAGRAM_COPY, INSTAGRAM_LIMITS, INSTAGRAM_MAX_CARDS, instagram_hashtags
 from app.services.drafts import Drafts
 from app.services.facts import active_evidence
 from app.services.instagram_render import render_card, suggest_background
@@ -89,7 +89,7 @@ class Book(BaseModel):
 
 
 class Layout(BaseModel):
-    cards: list[Card] = Field(min_length=1, max_length=4)
+    cards: list[Card] = Field(min_length=1, max_length=INSTAGRAM_MAX_CARDS)
     books: list[Book] = Field(max_length=6)
     caption: str = Field(default="", max_length=1500)
     hashtags: str = Field(default="", max_length=250)
@@ -425,7 +425,7 @@ class Instagram:
             suggestion_id = sha256(initial.model_dump_json().encode()).hexdigest()
         saved = self._saved(db, self._draft(db, campaign_id))
         stale = self._checklist(db, campaign_id, saved, sources, export=False)
-        return {"sources": items, "initial": initial, "saved": saved,
+        return {"sources": items, "initial": initial, "saved": saved, "card_limit": INSTAGRAM_MAX_CARDS,
                 "outdated": stale, "scanning": scanning, "suggestion_id": suggestion_id, "suggestion_sources": evidence}
 
     def _checklist(self, db, campaign_id, saved, sources, *, export):
@@ -486,7 +486,8 @@ class Instagram:
                 draft_id = self.drafts.create_in(db, campaign_id, INSTAGRAM)
                 draft = self.drafts.get_row(db, campaign_id, draft_id)
             revision = self.drafts.revision(db, draft["id"], draft["current_revision_id"])
-            self.drafts.append(db, draft, fields, revision["rules"], citations, "인스타그램 게시물 편집",
+            rules = {**revision["rules"], "limits": INSTAGRAM_LIMITS}
+            self.drafts.append(db, draft, fields, rules, citations, "인스타그램 게시물 편집",
                                generation_context={"sources": [{"revision_id": key} for key in source_ids]})
             return self._saved(db, self._draft(db, campaign_id))
 
@@ -551,7 +552,8 @@ class Instagram:
                 raise Conflict("카드 또는 교재에 사용 중인 이미지에서 승인된 발췌를 골라 주세요.")
             roles = ", ".join(f"{index}번 {ROLES[card.role]}" for index, card in enumerate(layout.cards, 1))
             question = (f"교육 교재 인스타그램 게시물 문구를 작성하세요. 카드 순서: {roles}. "
-                        "각 카드의 역할에 맞는 제목과 짧은 설명, 자연스러운 게시글 본문 한 편을 씁니다. "
+                        "각 카드의 역할에 맞는 제목과 짧은 설명 한 문장, 자연스러운 게시글 본문 한 편을 씁니다. "
+                        "같은 역할의 카드가 여러 장이면 서로 다른 학습 포인트를 소개하세요. "
                         "해시태그는 교재, 독자 또는 학습 주제에 맞춰 서로 다른 3~5개를 공백으로 구분합니다. "
                         "교재명은 승인 발췌 그대로 쓰세요. 서로 다른 교재의 대상과 특징을 합치지 말고, "
                         "같은 교재라는 근거가 불확실하면 시리즈 공통 문구를 쓰세요. 어휘 수와 학년 숫자 등 숫자 주장은 문구에서 생략하세요. "

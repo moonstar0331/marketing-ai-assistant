@@ -114,6 +114,22 @@ class BrowserTests(unittest.TestCase):
 
 
 class ModelConnectionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ollama_increases_output_space_for_long_instagram_posts(self):
+        settings = Settings("http://127.0.0.1:8765", Path("data"), Path("web"), "http://ollama:11434", "local:small", "local:embed")
+        options = []
+
+        def respond(request):
+            options.append(json.loads(request.content)["options"])
+            return httpx.Response(200, json={"message": {"content": "{}"}})
+
+        client_class = httpx.AsyncClient
+        with patch("app.services.ollama.httpx.AsyncClient", side_effect=lambda **config: client_class(**config, transport=httpx.MockTransport(respond))):
+            ollama = Ollama(settings)
+            await ollama.generate([], {"properties": {"fields": {"properties": {"title1": {}, "hashtags": {}}}}})
+            await ollama.generate([], {"properties": {"fields": {"properties": {"title5": {}, "hashtags": {}}}}})
+        self.assertEqual(options, [{"num_ctx": 4096, "num_predict": 1000, "temperature": 0},
+                                   {"num_ctx": 6144, "num_predict": 2400, "temperature": 0}])
+
     async def test_probe_uses_local_models_and_validates_response_shape(self):
         settings = Settings("http://127.0.0.1:8765", Path("data"), Path("web"), "http://ollama:11434", "local:small", "local:embed")
         calls = []

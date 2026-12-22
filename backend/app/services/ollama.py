@@ -35,10 +35,13 @@ class Ollama:
         return vectors
 
     async def generate(self, messages: list[dict], schema: dict) -> tuple[dict, dict]:
+        fields = schema.get("properties", {}).get("fields", {}).get("properties", {})
+        long_post = "hashtags" in fields and "title5" in fields
+        options = {"num_ctx": 6144 if long_post else 4096, "num_predict": 2400 if long_post else 1000, "temperature": 0}
         async with httpx.AsyncClient(base_url=self.settings.ollama_url, timeout=240, trust_env=False) as client:
             response = await client.post("/api/chat", json={
                 "model": self.settings.generation_model, "messages": messages, "format": schema,
-                "stream": False, "think": False, "options": {"num_ctx": 4096, "num_predict": 1000, "temperature": 0},
+                "stream": False, "think": False, "options": options,
             })
             response.raise_for_status()
             reply = response.json()

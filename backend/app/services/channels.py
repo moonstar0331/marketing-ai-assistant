@@ -8,8 +8,9 @@ TEMPLATE_VERSION = 1
 DEFAULT_BLOCKED = ["무조건 합격", "100% 보장"]
 PRESS_REQUEST = "press_request"
 INSTAGRAM = "instagram"
+INSTAGRAM_MAX_CARDS = 10
 INSTAGRAM_COPY = {"caption": "게시글 본문", "hashtags": "해시태그",
-                  **{key: f"카드 {index} {label}" for index in range(1, 5)
+                  **{key: f"카드 {index} {label}" for index in range(1, INSTAGRAM_MAX_CARDS + 1)
                      for key, label in ((f"title{index}", "제목"), (f"text{index}", "설명"))}}
 INSTAGRAM_LIMITS = {key: 54 if key.startswith("title") else 130 if key.startswith("text") else
                     800 if key == "caption" else 150 for key in INSTAGRAM_COPY}
