@@ -1,6 +1,6 @@
 # 교육 도서 마케팅 AI 업무 비서 기술 스택 및 설계
 
-조사 기준일 2026-12-15 · [제품 요구사항](education-marketing-ai-assistant-requirements.md)
+조사 기준일 2026-12-15 · [제품 요구사항](../product/education-marketing-ai-assistant-requirements.md)
 
 문서 처리, 근거 검색, 사실 검토와 채널별 초안 작성의 T01~T20 구현은 [AI 기술 문서](education-marketing-ai-assistant-ai-technology.md)에 정리한다.
 
@@ -33,7 +33,7 @@
 
 ### 저장소 구조
 
-`backend/`, `frontend/`, `docker/`, `scripts/`와 루트의 `docker-compose.yml`은 Cortex 프로젝트의 구성을 따른다. 프로젝트 탐색, 자료 업로드, 문서 처리, 원문 인용의 책임 경계를 참고한다. 마케팅 앱에서는 교재·판본·캠페인, 사실 검토, 채널별 콘텐츠, 광고 분석 기능을 각 영역에 배치한다. [Cortex 프로젝트 구조](../cortex-knowledge-base-ai/README.md#project-structure)
+`backend/`, `frontend/`, `docker/`, `scripts/`와 루트의 `docker-compose.yml`은 Cortex 프로젝트의 구성을 참고했다. 마케팅 앱에서는 교재·판본·캠페인, 사실 검토, 채널별 콘텐츠, 광고 분석 기능을 각 영역에 배치한다. [프로젝트 문서 목차](../README.md)
 
 ```text
 marketing-ai-assistant/
@@ -45,16 +45,14 @@ marketing-ai-assistant/
 │   │   └── db/           # SQLite 저장, 검색 인덱스, 마이그레이션
 │   └── pyproject.toml
 ├── frontend/
-│   ├── src/
-│   │   ├── pages/         # 개인 홈, 캠페인, 편집·검수, 광고 성과
-│   │   ├── components/    # 문서 뷰어, 인용, 사실 검토, 편집기
-│   │   └── api/           # FastAPI 호출과 응답 타입
+│   ├── src/              # 홈, 캠페인, 원문 확인, 편집·검수, API 호출
 │   └── package.json
 ├── docker/
 │   └── app.Dockerfile    # React 빌드와 FastAPI 실행 이미지를 묶는 다단계 빌드
 ├── scripts/
 │   ├── start.ps1
 │   └── stop.ps1
+├── docs/                 # 사용자 안내, 제품 계획, 개발 문서, 검증 기록
 ├── docker-compose.yml    # app, ollama, 로컬 볼륨
 └── .env.example          # 브라우저 포트와 로컬 모델 이름 등 예시 설정
 ```
@@ -133,9 +131,9 @@ flowchart LR
 
 캠페인의 **자료 등록·요약 → AI 제안·피드백 → 문구 편집·검토** 흐름을 기본 경로로 제공한다. 파일별 요약은 활성 버전의 텍스트에서 제목·서지·교재 구성·차별점 등 홍보에 관련된 원문을 우선 골라 표시한다. 요약 문장과 핵심 단어는 모델 추론 없이 계산하고 발췌마다 원문 위치를 유지한다.
 
-사용자는 제안받을 채널과 공통 근거를 한 화면에서 고른다. 요청서·보도자료·15자 배너·21자 배너는 채널별 생성 요청과 기존 문구 검증기로 처리한다. 서버는 미리보기 전체의 모델·원문 권한·편집본을 확인한 후 선택한 요청을 함께 대기열에 넣고, 완료된 결과부터 보여준다. 수정 제안은 이전에 완료한 같은 채널의 결과와 사용자의 피드백을 입력에 담고 다시 미리 본다. 이전 제안은 기록에 남고, 명시적으로 적용할 때만 편집본의 새 버전을 저장한다. [캠페인 워크플로 서비스](backend/app/services/campaign_workflow.py) · [캠페인 제안 연결 스키마](backend/app/db/migrations/009.sql)
+사용자는 제안받을 채널과 공통 근거를 한 화면에서 고른다. 요청서·보도자료·15자 배너·21자 배너는 채널별 생성 요청과 기존 문구 검증기로 처리한다. 서버는 미리보기 전체의 모델·원문 권한·편집본을 확인한 후 선택한 요청을 함께 대기열에 넣고, 완료된 결과부터 보여준다. 수정 제안은 이전에 완료한 같은 채널의 결과와 사용자의 피드백을 입력에 담고 다시 미리 본다. 이전 제안은 기록에 남고, 명시적으로 적용할 때만 편집본의 새 버전을 저장한다. [캠페인 워크플로 서비스](../../backend/app/services/campaign_workflow.py) · [캠페인 제안 연결 스키마](../../backend/app/db/migrations/009.sql)
 
-보도자료 요청서는 본 수능실전 500제·워드마스터 중등·필 국어 어휘 견본 공통의 기사체와 A4 양식을 적용한다. 요청서 전용 프롬프트에 헤드라인 약 35~55자, 리드문 약 120~200자, 본문 약 600~850자·3~6문단을 제시한다. GPT 요청서에는 서지 엑셀의 출판사 리뷰 등 긴 발췌를 우선 추천하며, 같은 셀의 서로 다른 설명 문단도 개별 발췌로 선택할 수 있다. 입력의 상세 발췌가 충분하면 최소 600자와 3문단을 검증하고, 근거가 제한된 짧은 초안에는 실제 분량과 보완에 필요한 자료를 표시한다. 담당자 입력란은 편집 화면에서 채우며, GPT가 제안한 마무리는 기존 담당자 작성 내용을 보존하면서 비어 있는 항목에 적용한다. [작성 기준](backend/app/services/press_requests.py) · [Word 레이아웃](backend/app/services/press_request_docx.py)
+보도자료 요청서는 본 수능실전 500제·워드마스터 중등·필 국어 어휘 견본 공통의 기사체와 A4 양식을 적용한다. 요청서 전용 프롬프트에 헤드라인 약 35~55자, 리드문 약 120~200자, 본문 약 600~850자·3~6문단을 제시한다. GPT 요청서에는 서지 엑셀의 출판사 리뷰 등 긴 발췌를 우선 추천하며, 같은 셀의 서로 다른 설명 문단도 개별 발췌로 선택할 수 있다. 입력의 상세 발췌가 충분하면 최소 600자와 3문단을 검증하고, 근거가 제한된 짧은 초안에는 실제 분량과 보완에 필요한 자료를 표시한다. 담당자 입력란은 편집 화면에서 채우며, GPT가 제안한 마무리는 기존 담당자 작성 내용을 보존하면서 비어 있는 항목에 적용한다. [작성 기준](../../backend/app/services/press_requests.py) · [Word 레이아웃](../../backend/app/services/press_request_docx.py)
 
 홈은 월간 달력, 이전·다음 달 탐색, 오늘 이동, 선택한 날짜의 일정 목록을 제공한다. 캘린더 종류를 필터링하며, 작은 화면은 날짜 칸에 일정 표식을 표시하고 선택한 날짜의 목록을 달력 아래에 배치한다. 게시·내보내기의 시각은 브라우저의 현지 날짜로 읽는다. [Google Calendar 월간 탐색](https://support.google.com/calendar/answer/6110849) · [Outlook 선택 날짜 일정](https://support.microsoft.com/en-us/outlook/calendar-in-outlook-web-app)
 
@@ -194,7 +192,7 @@ flowchart LR
 
 ### GPT 우선 대화와 ChatGPT 프로젝트 활용
 
-GPT 사용이 승인되고 계정 또는 키와 모델이 준비되면 AI 초안과 새 캠페인 질문에서 GPT를 기본으로 표시한다. 상단과 캠페인의 **GPT 작업실**에서는 캠페인 자료 없이도 대화를 시작할 수 있다. 계정 자격과 현장 인수 상태는 [GPT 우선 업무 흐름 작업계획](education-marketing-ai-assistant-work-plan.md#gpt-우선-업무-흐름)에 기록한다.
+GPT 사용이 승인되고 계정 또는 키와 모델이 준비되면 AI 초안과 새 캠페인 질문에서 GPT를 기본으로 표시한다. 상단과 캠페인의 **GPT 작업실**에서는 캠페인 자료 없이도 대화를 시작할 수 있다. 계정 자격과 현장 인수 상태는 [GPT 우선 업무 흐름 작업계획](../product/education-marketing-ai-assistant-work-plan.md#gpt-우선-업무-흐름)에 기록한다.
 
 | 실무자가 하려는 일 | 지원 방식 |
 | --- | --- |

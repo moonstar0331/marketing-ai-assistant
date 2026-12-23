@@ -14,7 +14,7 @@
 | `advertising-updated.csv` | 11-03 BANNER-A를 클릭 90·광고비 22,000·전환 9·매출 63,000으로 수정 | 선택한 행만 수정 |
 | `advertising.xlsx` | `일자별` 시트(일별 4행), `기간 집계` 시트(BANNER-A 11-02~11-03 합계 1행) | 시트 선택과 겹침 |
 
-기대값은 [expected.json](expected.json)의 `ads` 항목이다.
+기대값은 [expected.json](../../fixtures/expected.json)의 `ads` 항목이다.
 
 | 시점 | BANNER-A 노출 / 클릭 / 광고비 / 전환 / 매출 | 지표 |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ BANNER-B는 노출·클릭·광고비가 0이므로 네 지표 모두 ‘계산 
 
 ## 재현 절차
 
-1. 샘플이 없으면 [README](../README.md#개발과-검증)의 생성 명령을 실행한다. 데모 캠페인에서는 생성 없이 앱 안의 샘플을 쓸 수 있다.
+1. 샘플이 없으면 [README](../../README.md#개발과-검증)의 생성 명령을 실행한다. 데모 캠페인에서는 생성 없이 앱 안의 샘플을 쓸 수 있다.
 2. `python -m unittest discover -s backend/tests -v`(Windows는 `.venv\Scripts\python.exe`)를 실행한다.
 3. `python backend/run.py --build`로 실행하고 개인 홈에서 **가상 교재 데모 열기** → **광고 성과**로 이동한다.
 4. 샘플 `advertising.csv`의 미리보기를 확인하고 확정한다. 소재별 표에서 위 기대값을 대조한다.

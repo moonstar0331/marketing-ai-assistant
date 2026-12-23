@@ -6,7 +6,7 @@
 
 | 작업 | 확인 방법과 결과 |
 | --- | --- |
-| T01 | 가상 교재의 구판·신판 DOCX, 편집부와 영업부 문항 수 충돌, 텍스트·스캔·혼합 PDF와 PNG·JPEG를 생성했다. 광고의 UTF-8·CP949 CSV 원천 합계, 중복 사본, 수정분, 누락·0 분모와 일자·기간 XLSX를 확인했다. [샘플과 기대값](expected.json) |
+| T01 | 가상 교재의 구판·신판 DOCX, 편집부와 영업부 문항 수 충돌, 텍스트·스캔·혼합 PDF와 PNG·JPEG를 생성했다. 광고의 UTF-8·CP949 CSV 원천 합계, 중복 사본, 수정분, 누락·0 분모와 일자·기간 XLSX를 확인했다. [샘플과 기대값](../../fixtures/expected.json) |
 | T02 | `npm run build`가 통과했다. 빌드한 화면을 FastAPI에서 열고 Edge의 `/campaigns` 새로고침과 없는 API의 404 응답을 확인했다. SQLite FTS5 `trigram` 검색과 `docker compose config`의 서비스·포트·볼륨 설정을 확인했다. |
 | T03 | 실제 Edge에서 일회용 토큰 교환, 주소에서 토큰 제거, 세션 연결 종료를 확인했다. 통합 테스트로 잘못된 `Host`·`Origin`, CSRF 토큰 누락, 쿠키나 유효한 시작 토큰 없이 접근하는 경우를 확인했다. 세 PowerShell 스크립트의 구문을 확인했다. |
 | T04 | 원본 바이트를 한 번만 보관하고 같은 경로의 DB를 다시 열어 보존 여부를 확인했다. 두 페이지 중 한 페이지를 저장한 뒤 다시 열었을 때 남은 페이지만 재개했고, 실패 단위만 재시도했다. 취소된 작업의 후속 결과는 커밋되지 않았다. |
@@ -45,7 +45,7 @@ Ollama 환경을 준비할 수 없어 같은 [Qwen3 0.6B Q8_0 GGUF](https://hugg
 
 ## 사용자 Docker 환경에서 재검증
 
-1. [Windows 실행 안내](../README.md#windows-powershell)에 따라 Docker Desktop을 시작하고 `scripts/start.ps1 -Build`로 컨테이너를 띄운다.
+1. [Windows Docker 실행 안내](../../README.md#docker로-실행하는-경우)에 따라 Docker Desktop을 시작하고 `scripts/start.ps1 -Build`로 컨테이너를 띄운다.
 2. 실제 작업 볼륨으로 파일과 테스트 레코드를 다시 열고, 다른 장치에서 웹 포트에 접근할 수 없는지 확인한다.
 3. 0.6B와 임베딩 GGUF를 등록한다. `docker compose exec -T app python -m app.cli probe-model --context 4096`으로 구조화 응답, 임베딩 벡터 길이, 모델이 바뀔 때의 처리 시간을 기록한다. 품질 비교 시 같은 입력과 4K 문맥에서 4B를 시험한다.
-4. [문서 검증 명령](../README.md#개발과-검증)을 동일한 `app` 이미지에서 반복한다. UHD 630 PC에서는 CPU, RAM, WSL 2 메모리 한도, 로딩·응답 시간과 OCR 처리 시간을 함께 기록한다.
+4. [문서 검증 명령](../../README.md#개발과-검증)을 동일한 `app` 이미지에서 반복한다. UHD 630 PC에서는 CPU, RAM, WSL 2 메모리 한도, 로딩·응답 시간과 OCR 처리 시간을 함께 기록한다.

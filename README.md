@@ -2,7 +2,7 @@
 
 Windows 개인 PC에서 브라우저로 여는 로컬 웹앱입니다. 교육 도서 마케팅 담당자가 교재 자료를 검토하고, 원문에 근거한 홍보 문구를 작성하는 작업실입니다. 광고 성과 자료가 있으면 캠페인에서 선택해 활용할 수 있습니다.
 
-캠페인에 교재 자료를 올리면 요약과 핵심 단어가 나타납니다. 같은 자료로 보도자료 요청서, 보도자료, 15자·21자 배너를 제안받아 피드백으로 다시 다듬을 수 있습니다. **GPT 작업실**에서는 캠페인과 별개로 자유롭게 질문할 수 있습니다. [교재 마케팅 작업실 소개](marketing-ai-assistant-introduction.md)
+캠페인에 교재 자료를 올리면 요약과 핵심 단어가 나타납니다. 같은 자료로 보도자료 요청서, 보도자료, 15자·21자 배너를 제안받아 피드백으로 다시 다듬을 수 있습니다. **GPT 작업실**에서는 캠페인과 별개로 자유롭게 질문할 수 있습니다. [교재 마케팅 작업실 소개](docs/guides/marketing-ai-assistant-introduction.md)
 
 **홈 → 일정 캘린더**에서 출시일, 자료 마감일, 문구 검토 예정일과 게시·내보내기 기록을 월별로 확인합니다. 날짜를 누르면 그날의 일정이 나타나고, 일정을 누르면 해당 캠페인이나 문구 검토 화면을 엽니다.
 
@@ -75,7 +75,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 .\scripts\install-offline.ps1
 ```
 
-배포 폴더 만드는 법, 해시 확인, 필요한 공간과 업데이트·복구는 [Windows 오프라인 배포 안내](OFFLINE.md)에 있습니다.
+배포 폴더 만드는 법, 해시 확인, 필요한 공간과 업데이트·복구는 [Windows 오프라인 배포 안내](docs/guides/OFFLINE.md)에 있습니다.
 
 ### 가상 교재로 따라 하기
 
@@ -184,7 +184,7 @@ ollama list
 3. 앱으로 돌아오면 계정에서 제공하는 모델을 선택합니다. 사내 외부 처리 승인을 확인한 뒤 **GPT 사용 허용**을 누릅니다.
 4. 상단의 **GPT 작업실**에서 대화를 시작합니다. 캠페인의 **AI 초안**에서도 GPT를 사용할 수 있습니다. **추천 발췌의 GPT 전송 권한**에서 원문을 확인해 필요한 발췌를 허용하면 **원문 발췌 선택**에 표시됩니다.
 
-로그인 방식은 `.env`에 GPT 모델명이나 키 파일 경로를 입력할 필요가 없습니다. 기존 앱 실행 명령을 사용하면 됩니다. 이 연결은 사용 자격이 있는 ChatGPT 계정 또는 워크스페이스에서 동작하며, 앱에서 사용한 요청은 해당 플랜으로 집계됩니다. **설정 → 외부 GPT → ChatGPT 연결 해제**에서 계정 연결을 끊을 수 있습니다. [OpenAI 시작 안내](https://developers.openai.com/siwc/quickstart) · [연결 설계](education-marketing-ai-assistant-design.md#chatgpt-로그인-연결)
+로그인 방식은 `.env`에 GPT 모델명이나 키 파일 경로를 입력할 필요가 없습니다. 기존 앱 실행 명령을 사용하면 됩니다. 이 연결은 사용 자격이 있는 ChatGPT 계정 또는 워크스페이스에서 동작하며, 앱에서 사용한 요청은 해당 플랜으로 집계됩니다. **설정 → 외부 GPT → ChatGPT 연결 해제**에서 계정 연결을 끊을 수 있습니다. [OpenAI 시작 안내](https://developers.openai.com/siwc/quickstart) · [연결 설계](docs/development/education-marketing-ai-assistant-design.md#chatgpt-로그인-연결)
 
 #### OpenAI API 키로 연결
 
@@ -195,7 +195,7 @@ APP_OPENAI_MODEL=gpt-5.4-mini
 APP_OPENAI_KEY_FILE=C:/Users/your-name/openai-api-key.txt
 ```
 
-첫 줄은 API 모델 ID이고, 둘째 줄은 방금 만든 파일의 실제 경로입니다. Docker로 실행할 때는 `.\scripts\start.ps1 -OpenAI`를 사용합니다. **설정 → 외부 GPT**에서 연결을 켠 뒤 발췌·문구·메모의 전송을 허용하고, 요청 미리보기에서 보낼 내용을 확인합니다. [지원 모델](https://developers.openai.com/api/docs/models/gpt-5.4-mini) · [앱의 전송 범위](education-marketing-ai-assistant-ai-technology.md#t28-선택형-gpt-연결)
+첫 줄은 API 모델 ID이고, 둘째 줄은 방금 만든 파일의 실제 경로입니다. Docker로 실행할 때는 `.\scripts\start.ps1 -OpenAI`를 사용합니다. **설정 → 외부 GPT**에서 연결을 켠 뒤 발췌·문구·메모의 전송을 허용하고, 요청 미리보기에서 보낼 내용을 확인합니다. [지원 모델](https://developers.openai.com/api/docs/models/gpt-5.4-mini) · [앱의 전송 범위](docs/development/education-marketing-ai-assistant-ai-technology.md#t28-선택형-gpt-연결)
 
 ### macOS와 Linux의 Bash
 
@@ -268,6 +268,7 @@ docker/              React 빌드와 FastAPI 실행을 묶는 Dockerfile
 scripts/             Windows 실행·종료, 모델 등록, 검증 샘플 생성
 fixtures/            가상 교재·광고 샘플의 기대 결과
 models/              Ollama 모델 등록 설정
+docs/                사용자 안내, 제품 계획, 개발 문서, 검증 기록
 docker-compose.yml   app · ollama 서비스와 데이터 볼륨
 ```
 
@@ -350,12 +351,4 @@ docker compose cp app:/tmp/pdf-alignment.png tmp/pdf-alignment.png
 
 ## 관련 문서
 
-- [제품 요구사항](education-marketing-ai-assistant-requirements.md)
-- [기술 스택 및 설계](education-marketing-ai-assistant-design.md)
-- [T01~T23에서 적용한 AI 기술](education-marketing-ai-assistant-ai-technology.md)
-- [작업계획과 진행 현황](education-marketing-ai-assistant-work-plan.md)
-- [T01~T05 검증 기록](fixtures/validation-t01-t05.md)
-- [T06~T12 검증 기록](fixtures/validation-t06-t12.md)
-- [T13~T20 검증 기록](fixtures/validation-t13-t20.md)
-- [T21~T23 검증 기록](fixtures/validation-t21-t23.md)
-- [T28 검증 기록](fixtures/validation-t28.md)
+[문서 목차](docs/README.md)에서 실무자 안내와 화면 캡처, 제품 요구사항과 작업계획, 기술 설계와 검증 기록을 찾을 수 있습니다.

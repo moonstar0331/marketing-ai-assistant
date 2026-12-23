@@ -1,6 +1,3 @@
-# 문서는 저장소에 올리지 않는다 (루트의 README.md, AGENTS.md, SESSION.md는 추적)
-docs/
-
 # 지식 카드 감수 목록은 로컬에서 생성한다
 /knowledge/REVIEW.md
 

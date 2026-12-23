@@ -50,7 +50,7 @@ macOS·Linux에서는 `python3`를 사용합니다. 각 비교에 같은 `pair_i
 | 팀 협업이 필요한 업무와 비교에 영향을 준 조건 | 담당자 의견 대기 |
 | 다음 개선 우선순위, 선택 근거, 담당자 | 현장 비교 후 결정 |
 
-집계 도구는 [가상 기록 CSV](fixtures/pilot-example.csv)와 함께 아래처럼 점검할 수 있습니다. 가상 기록에서 나온 수치는 실무 효용의 근거로 사용하지 않습니다.
+집계 도구는 [가상 기록 CSV](../../fixtures/pilot-example.csv)와 함께 아래처럼 점검할 수 있습니다. 가상 기록에서 나온 수치는 실무 효용의 근거로 사용하지 않습니다.
 
 ```powershell
 python scripts/summarize-pilot.py fixtures/pilot-example.csv --synthetic

@@ -39,11 +39,13 @@ try {
     $files = @(
         'docker-compose.yml', 'docker/compose.offline.yml', '.env.example',
         'scripts/start.ps1', 'scripts/stop.ps1', 'scripts/import-models.ps1', 'scripts/install-offline.ps1',
-        'models/Modelfile.smoke', 'models/Modelfile.embedding', 'OFFLINE.md'
+        'models/Modelfile.smoke', 'models/Modelfile.embedding'
     ) + @($modelFiles.Keys)
     foreach ($name in $files) {
         Copy-Item -LiteralPath $name -Destination (Join-Path $staging $name)
     }
+    Copy-Item -LiteralPath 'docs/guides/OFFLINE.md' -Destination (Join-Path $staging 'OFFLINE.md')
+    $files += 'OFFLINE.md'
 
     $app = "marketing-ai-assistant:$Version"
     $ollama = 'ollama/ollama:0.40.21'
