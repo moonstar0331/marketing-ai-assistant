@@ -158,6 +158,47 @@ main:focus { outline: none; }
 .page-heading p { margin-block: var(--space-1) 0; overflow-wrap: anywhere; }
 .page-heading > .actions,
 .page-heading .page-actions { margin: 0; }
+.page-title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.page-title h1 { min-width: 0; }
+.page-help-anchor:empty { display: none; }
+button.screen-guide-trigger.ghost {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent-text);
+}
+button.screen-guide-trigger.ghost:hover { border-color: transparent; background: var(--accent-wash); color: var(--accent-text); }
+.screen-guide-trigger > span {
+  display: grid;
+  place-items: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font: 700 .875rem/1 system-ui, sans-serif;
+}
+.app-modal.screen-guide { width: min(100% - 2rem, 65rem); }
+.screen-guide-heading { flex-wrap: nowrap; }
+.screen-guide-heading > button { flex: none; min-height: 2.75rem; }
+.screen-guide .screen-guide-intro { margin-block: var(--space-2) var(--space-4); color: var(--ink-soft); }
+.screen-guide strong { color: var(--ink); font-weight: 700; }
+.screen-guide-content { display: grid; gap: var(--space-4); align-items: start; }
+@media (min-width: 56rem) {
+  .screen-guide-content:has(figure) { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+}
+.screen-guide figure { min-width: 0; margin: 0; }
+.screen-guide figure a { display: block; width: fit-content; border-radius: var(--radius-sm); }
+.screen-guide img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+.screen-guide figcaption { margin-top: var(--space-1); color: var(--ink-soft); font-size: .8125rem; }
+.screen-guide ol { margin: 0 0 var(--space-1); padding-inline-start: 1.5rem; max-width: 62ch; }
+.screen-guide li + li { margin-top: var(--space-2); }
+.screen-guide-locate { margin-top: var(--space-3); }
+[data-guide-highlight] { outline: 3px solid var(--focus); outline-offset: 4px; }
 .section-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 h1, h2, h3 { overflow-wrap: anywhere; }
 h1 { margin: 0; font-size: clamp(1.75rem, 3.2vw, 2.375rem); font-weight: 750; letter-spacing: -.035em; line-height: 1.2; }

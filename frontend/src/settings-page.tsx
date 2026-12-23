@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AlertModal } from './modal';
 import { errorMessage, type RequestApi } from './api';
 import { ExternalSettings } from './external-settings';
+import { ScreenGuide, screenGuides } from './screen-guide';
 import { TrashPanel } from './trash';
 import { WorkspaceRecovery } from './workspace-recovery';
 
@@ -44,7 +45,7 @@ export function SettingsPage({ request }: { request: RequestApi }) {
   }, [refresh]);
 
   return <>
-    <div className="page-heading"><h1>설정</h1></div>
+    <div className="page-heading"><div className="page-title"><h1>설정</h1><ScreenGuide guide={screenGuides.settings} /></div></div>
     <div className="settings-grid">
       <section aria-labelledby="model-title">
         <h2 id="model-title">AI 연결</h2>

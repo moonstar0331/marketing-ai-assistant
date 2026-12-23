@@ -242,7 +242,7 @@ export function DocumentsPanel({ campaignId, request, quickTool, onDocumentChang
     <>
       <AlertModal message={error} />
       <div className="workflow-documents">
-        {quickTool ? <details><summary>자료 추가</summary>{upload}</details> : <section aria-labelledby="import-title">
+        {quickTool ? <details><summary id="quick-add-materials">자료 추가</summary>{upload}</details> : <section aria-labelledby="import-title">
           <h2 id="import-title">자료 등록</h2>{upload}
         </section>}
         {showSummary && <CampaignSummary overview={overview} campaignId={campaignId} processing={processing} quickTool={quickTool} />}

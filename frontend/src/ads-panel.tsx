@@ -4,6 +4,7 @@ import { campaignApi, errorMessage, type RequestApi } from './api';
 import { AdAnalysis } from './ads-analysis';
 import { AdImport } from './ads-import';
 import { AdOverlaps } from './ads-overlaps';
+import { ScreenGuide, adsGuides } from './screen-guide';
 import { ViewSwitch } from './view-switch';
 import type { ImportRecord, Overlap } from './ads-types';
 
@@ -12,7 +13,9 @@ const adViews = [
 ] as const;
 type AdView = typeof adViews[number]['key'];
 
-export function AdsPanel({ campaignId, request, enabled }: { campaignId: string; request: RequestApi; enabled: boolean }) {
+export function AdsPanel({ campaignId, request, enabled, helpMount }: {
+  campaignId: string; request: RequestApi; enabled: boolean; helpMount: HTMLDivElement | null;
+}) {
   const [samples, setSamples] = useState<{ name: string; label: string }[]>([]);
   const [overlaps, setOverlaps] = useState<Overlap[]>([]);
   const [imports, setImports] = useState<ImportRecord[]>([]);
@@ -51,6 +54,7 @@ export function AdsPanel({ campaignId, request, enabled }: { campaignId: string;
   return <>
     {!enabled && <p role="status">광고 성과 미사용 상태입니다. 저장된 기록은 조회할 수 있습니다. 파일을 추가하려면 캠페인 설정에서 켜 주세요.</p>}
     <ViewSwitch label="광고 성과 메뉴" views={views} current={view} onChange={setSelection} />
+    <ScreenGuide key={view} guide={adsGuides[view]} mount={helpMount} />
     <AlertModal message={error} />
     {enabled && <div className="task-panel" hidden={view !== 'import'}>
       <AdImport campaignId={campaignId} request={request} samples={samples} onImported={() => {

@@ -8,6 +8,7 @@ import { FactsPanel } from './facts-panel';
 import { InstagramWorkspace } from './instagram-workspace';
 import { PromoteQuick } from './launch-package';
 import { AlertModal } from './modal';
+import { ScreenGuide, quickGuides } from './screen-guide';
 import { SharedFolder } from './shared-folder';
 import { RemoveButton } from './trash';
 
@@ -45,6 +46,7 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const [documentRevision, setDocumentRevision] = useState('');
+  const [helpMount, setHelpMount] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -94,7 +96,15 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
 
   return <>
     <div className="page-heading">
-      <div><h1>빠른 작업</h1>{work && <p className="subtle">{work.title}</p>}</div>
+      <div>
+        <div className="page-title">
+          <h1>빠른 작업</h1>
+          {tool === 'edit' ? <div className="page-help-anchor" ref={setHelpMount} />
+            : (!workId || work) && <ScreenGuide key={tool} guide={quickGuides[tool]}
+              fallback="#quick-add-materials, [aria-labelledby='quick-upload-title'] input[name='files']" />}
+        </div>
+        {work && <p className="subtle">{work.title}</p>}
+      </div>
       {work && <div className="actions page-actions">
       <a className="button" href={quickLink(undefined, new URLSearchParams({ tool: tool === 'edit' ? 'launch' : tool }))}>새 작업</a>
         <RemoveButton request={request} url={campaignApi(work.id)} label="빠른 작업 삭제" title={work.title}
@@ -115,7 +125,7 @@ export function QuickWorkspace({ workId, request }: { workId?: string; request: 
       {tool === 'agent' && <AgentPlanPanel key={work.id} workId={work.id} request={request} documentRevision={documentRevision} />}
       {tool === 'facts' && <FactsPanel campaignId={work.id} request={request} quickTool={tool}
         documentRevision={documentRevision} onLaunch={() => chooseTool('launch')} />}
-      {tool === 'edit' && <DraftsPanel campaignId={work.id} request={request} quick />}
+      {tool === 'edit' && <DraftsPanel campaignId={work.id} request={request} quick helpMount={helpMount} />}
       {tool === 'instagram' && <InstagramWorkspace key={work.id} campaignId={work.id} request={request} documentRevision={documentRevision} />}
       {tool !== 'summary' && tool !== 'facts' && tool !== 'edit' && tool !== 'agent' && tool !== 'instagram' && <CampaignProposals key={tool} campaignId={work.id} request={request} quickTool={tool}
         documentRevision={documentRevision} />}

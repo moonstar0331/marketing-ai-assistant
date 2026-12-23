@@ -8,6 +8,7 @@ import { DraftsPanel } from './drafts-panel';
 import { ExternalPermission } from './external-permission';
 import { FactsPanel } from './facts-panel';
 import { SearchPanel } from './search';
+import { ScreenGuide, campaignGuides, screenGuides } from './screen-guide';
 import { RemoveButton } from './trash';
 
 const preparation = [
@@ -37,7 +38,10 @@ export function Campaigns({ request }: { request: RequestApi }) {
   const found = campaigns.filter(item => [item.title, item.book_title, item.edition]
     .some(value => value.normalize('NFC').toLowerCase().includes(term)));
   return <>
-    <div className="page-heading"><h1>캠페인</h1><a className="button primary" href="/campaigns/new">새 캠페인</a></div>
+    <div className="page-heading">
+      <div className="page-title"><h1>캠페인</h1><ScreenGuide guide={screenGuides.campaigns} fallback="#campaign-list-title" /></div>
+      <a className="button primary" href="/campaigns/new">새 캠페인</a>
+    </div>
     <section aria-labelledby="campaign-list-title">
       <div className="section-heading">
         <h2 id="campaign-list-title">캠페인 목록</h2>
@@ -92,7 +96,9 @@ export function NewCampaign({ request }: { request: RequestApi }) {
 
   return <div className="entry-page">
     <a className="back-link" href="/campaigns">← 캠페인 목록</a>
-    <div className="page-heading"><h1 id="new-campaign-title">새 캠페인</h1></div>
+    <div className="page-heading"><div className="page-title">
+      <h1 id="new-campaign-title">새 캠페인</h1><ScreenGuide guide={screenGuides.newCampaign} />
+    </div></div>
     <section aria-labelledby="new-campaign-title">
       <form className="form-stack entry-form" onSubmit={create}>
         <label>교재명<input required name="book_title" list="known-books" maxLength={160} placeholder="예: 한걸음 수학" /></label>
@@ -122,10 +128,12 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
   const [message, setMessage] = useState('');
   const [showDetails, setShowDetails] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [helpMount, setHelpMount] = useState<HTMLDivElement | null>(null);
   const url = new URLSearchParams(window.location.search);
   const requested = url.get('tab');
   const tab = [...preparation, ...steps].some(item => item.key === requested) ? requested : 'documents';
   const stage = tab === 'proposals' || tab === 'content' || tab === 'ads' ? tab : 'documents';
+  const guide = tab === 'documents' || tab === 'search' || tab === 'facts' || tab === 'proposals' ? campaignGuides[tab] : undefined;
   const link = (key: string) => campaignLink(id, new URLSearchParams({ tab: key }));
   useEffect(() => {
     void request<Campaign>(campaignApi(id)).then(setCampaign).catch(error => setError(errorMessage(error)));
@@ -169,7 +177,12 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
     <div className="campaign-workspace">
       <a className="back-link" href="/campaigns">← 캠페인 목록</a>
       <div className="page-heading campaign-heading">
-        <div><h1>{campaign.title}</h1>
+        <div>
+          <div className="page-title">
+            <h1>{campaign.title}</h1>
+            {guide ? <ScreenGuide guide={guide} fallback={tab === 'proposals' ? '#proposal-title' : undefined} />
+              : <div className="page-help-anchor" ref={setHelpMount} />}
+          </div>
           <p className="subtle campaign-meta">{campaign.book_title} · {campaign.edition}
             {campaign.release_date && <span>출시 {campaign.release_date}</span>}
             {campaign.deadline && <span>자료 마감 {campaign.deadline}</span>}
@@ -218,8 +231,8 @@ export function CampaignDetail({ id, request }: { id: string; request: RequestAp
         {tab === 'search' && <SearchPanel campaignId={id} request={request} />}
         {tab === 'facts' && <FactsPanel campaignId={id} request={request} />}
         {tab === 'proposals' && <CampaignProposals campaignId={id} request={request} />}
-        {tab === 'content' && <DraftsPanel campaignId={id} request={request} />}
-        {tab === 'ads' && <AdsPanel campaignId={id} request={request} enabled={Boolean(campaign.ads_enabled)} />}
+        {tab === 'content' && <DraftsPanel campaignId={id} request={request} helpMount={helpMount} />}
+        {tab === 'ads' && <AdsPanel campaignId={id} request={request} enabled={Boolean(campaign.ads_enabled)} helpMount={helpMount} />}
       </div>
     </div>
   );

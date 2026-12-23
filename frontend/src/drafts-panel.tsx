@@ -9,6 +9,7 @@ import { sourceLabel } from './source-viewer';
 import { ViewSwitch } from './view-switch';
 import { RemoveButton } from './trash';
 import { SeriesPanel } from './series-panel';
+import { ScreenGuide, editorGuides } from './screen-guide';
 
 type Edit = Pick<Revision, 'fields' | 'rules' | 'citations'>;
 const editable = (revision: Revision): Edit => ({ fields: revision.fields, rules: revision.rules, citations: revision.citations });
@@ -17,7 +18,9 @@ const editorViews = [
 ] as const;
 type EditorView = typeof editorViews[number]['key'];
 
-export function DraftsPanel({ campaignId, request, quick = false }: { campaignId: string; request: RequestApi; quick?: boolean }) {
+export function DraftsPanel({ campaignId, request, quick = false, helpMount }: {
+  campaignId: string; request: RequestApi; quick?: boolean; helpMount: HTMLDivElement | null;
+}) {
   const query = new URLSearchParams(window.location.search);
   const [index, setIndex] = useState<ContentIndex>();
   const [options, setOptions] = useState<GenerationOptions>();
@@ -59,10 +62,11 @@ export function DraftsPanel({ campaignId, request, quick = false }: { campaignId
   </>;
   if (selected && options) {
     return <DraftEditor key={selected.id} initial={selected} request={request} campaignId={campaignId} quick={quick}
-      content={index} options={options} onChange={refresh} />;
+      content={index} options={options} onChange={refresh} helpMount={helpMount} />;
   }
   const createOpen = showCreate || index.drafts.length === 0;
-  return (
+  return <>
+    <ScreenGuide guide={editorGuides.list} mount={helpMount} />
     <section aria-labelledby="draft-picker-title">
       <div className="section-heading">
         <h2 id="draft-picker-title">문구 목록</h2>
@@ -91,12 +95,12 @@ export function DraftsPanel({ campaignId, request, quick = false }: { campaignId
       </ul>
       <AlertModal message={error} />
     </section>
-  );
+  </>;
 }
 
-function DraftEditor({ initial, request, campaignId, content, options, onChange, quick }: {
+function DraftEditor({ initial, request, campaignId, content, options, onChange, quick, helpMount }: {
   initial: DraftDetail; request: RequestApi; campaignId: string; content: ContentIndex; options: GenerationOptions;
-  onChange: () => Promise<void>; quick: boolean;
+  onChange: () => Promise<void>; quick: boolean; helpMount: HTMLDivElement | null;
 }) {
   const [detail, setDetail] = useState(initial);
   const [edit, setEdit] = useState(() => editable(initial.revision));
@@ -255,6 +259,7 @@ function DraftEditor({ initial, request, campaignId, content, options, onChange,
     </div>
     {pressRequest && <p className="subtle">유관부서 참고자료를 바탕으로 언론보도 담당자에게 전달할 요청서를 작성합니다.</p>}
     <ViewSwitch label="문구 작업" views={editorViews} current={view} onChange={setView} />
+    <ScreenGuide key={view} guide={editorGuides[view]} mount={helpMount} />
     {status && <p role="status">{status}</p>}
     <AlertModal message={error} />
     <SeriesPanel campaignId={campaignId} request={request} channel={detail.channel}

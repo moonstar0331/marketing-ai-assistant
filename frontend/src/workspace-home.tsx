@@ -4,6 +4,7 @@ import { campaignLink, errorMessage, type Campaign, type RequestApi } from './ap
 import { draftStates } from './editorial-types';
 import { HomeCalendar, localDate, type WorkDate } from './home-calendar';
 import { QuickStartLinks } from './quick-workspace';
+import { ScreenGuide, screenGuides } from './screen-guide';
 
 type Suggestion = {
   title: string; campaign: string; campaign_id: string; tab: string; note: string;
@@ -68,7 +69,7 @@ export function WorkspaceHome({ request }: { request: RequestApi }) {
 
   return <>
     <div className="page-heading home-heading">
-      <h1>홈</h1>
+      <div className="page-title"><h1>홈</h1><ScreenGuide guide={screenGuides.home} /></div>
       {!!workspace?.campaigns.length && <div className="actions page-actions">
         <button className="ghost" disabled={loadingDemo} onClick={() => void demo()}>예시 캠페인 열기</button>
         <a className={resume ? 'button' : 'button primary'} href="/campaigns/new">새 캠페인</a>
